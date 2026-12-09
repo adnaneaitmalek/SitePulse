@@ -1,6 +1,9 @@
+import { connection } from "next/server";
 import { AddressForm } from "./address-form";
+import { auditConfig } from "./lib/audits/config";
 
-export default function Home() {
+export default async function Home() {
+  await connection();
   return (
     <>
       <section className="hero" aria-labelledby="home-title">
@@ -8,7 +11,7 @@ export default function Home() {
           <h1 id="home-title">Know what to fix <span>on your website.</span></h1>
           <p>See how a page loads, where visitors may struggle, and what you can improve.</p>
         </div>
-        <AddressForm />
+        <AddressForm live={auditConfig() !== null} />
       </section>
 
       <div className="report-overview">

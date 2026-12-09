@@ -1,6 +1,6 @@
 # SitePulse
 
-SitePulse is a website audit tool for turning Lighthouse results and Chrome visitor data into practical next steps. The ADN-16 preview includes the URL format checker and methodology page. Live audits require the ADN-17 PageSpeed integration.
+SitePulse is a website audit tool for turning Lighthouse results into practical next steps. The landing page checks URL formatting when the live audit service is unconfigured.
 
 ## Local development
 
@@ -13,6 +13,24 @@ npm run dev
 
 Open http://localhost:3000. With GNU Make installed, use `make install` to install dependencies, `make` or `make dev` to start development, and `make check` to run lint, type checking, and tests. Use `make build` followed by `make start` for a local production preview.
 
-The Vercel preview uses the Next.js preset and requires no environment variables for this foundation.
+## Enable live audits
+
+Set these server-side variables in `.env.local` before starting the app or in the Vercel environment before deploying. See [the example environment file](.env.example).
+
+- `PAGESPEED_API_KEY` is a Google Cloud API key restricted to the PageSpeed Insights API.
+- `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` are the endpoint and read/write token for the shared quota and report cache. Use a separate database for preview and production when their quotas should be independent.
+- `AUDIT_DAILY_BUDGET` sets the shared provider-call allowance per 24-hour window. The default is 100. The API also allows six requests per client per minute, using Vercel’s client header on Vercel and one shared bucket elsewhere.
+
+`POST /api/audits` accepts JSON with `url`, `device` (`mobile` or `desktop`), and optional `fresh`. It returns normalized Lighthouse scores and diagnostics with the true run timestamp. Recent query-free results are reusable for 15 minutes. A fresh audit bypasses that cache and still consumes quota. Field visitor data is pending ADN-18.
+
+```sh
+curl -X POST http://localhost:3000/api/audits \
+  -H 'Content-Type: application/json' \
+  -d '{"url":"https://example.com/","device":"mobile"}'
+```
+
+The service calls Google, which performs page navigation. SitePulse never makes an HTTP request to the submitted address. DNS checks cover the requested hostname and Google's reported final hostname. Google controls intermediary redirects and its own DNS resolution. Submit public URLs without credentials or sensitive query values. The service does not cache requested or final URLs with a query string.
+
+Run `npm run test:browser` with Google Chrome installed to check that changing the URL or device never shows scores for the previous selection. These regression tests use controlled API responses and require no service credentials.
 
 See the [v1 product and engineering brief](docs/sitepulse-v1.md) for the journey, design system and audit contract.
