@@ -10,5 +10,5 @@ export function auditConfig() {
 
   const dailyBudget = Number(process.env.AUDIT_DAILY_BUDGET ?? "100");
   if (!Number.isSafeInteger(dailyBudget) || dailyBudget < 1) return null;
-  return { apiKey, endpoint, token, dailyBudget };
+  return { apiKey, endpoint, token, dailyBudget, cruxApiKey: process.env.CRUX_API_KEY?.trim() || undefined };
 }

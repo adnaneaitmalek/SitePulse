@@ -8,8 +8,9 @@ const timestamp = new Intl.DateTimeFormat("en", {
 
 export function LabSummary({ report }: { report: AuditReport }) {
   return (
-    <section className="lab-summary" aria-labelledby="lab-title">
+    <section className="result-section" aria-labelledby="lab-title">
       <h2 id="lab-title">Lighthouse lab results</h2>
+      <p>Category scores are on a 0–100 scale and come from one controlled test.</p>
       <p className="checked-url">{report.finalUrl}</p>
       {report.finalUrl !== report.requestedUrl && (
         <p className="checked-url">Requested address: {report.requestedUrl}</p>

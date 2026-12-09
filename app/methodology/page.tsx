@@ -16,7 +16,8 @@ export default function Methodology() {
       </section>
       <section id="visitor-data">
         <h2>Visitor data</h2>
-        <p>The Chrome UX Report summarizes eligible Chrome visits over a rolling 28-day period. Where page-level data is unavailable, the report can show clearly labeled whole-site data. Some pages have too few visits to show any results.</p>
+        <p>The Chrome UX Report summarizes eligible Chrome visits over a rolling 28-day collection window. Each value is the 75th percentile for phones or desktop devices. When page data is missing, SitePulse checks for clearly labeled whole-site data for the same device.</p>
+        <p>SitePulse gives an overall Core Web Vitals assessment when all three metrics are available. The targets are 2,500 ms for main content load, 200 ms for interaction response, and 0.10 for layout shift, which has no unit.</p>
         <a href="https://developer.chrome.com/docs/crux">About the Chrome UX Report ↗</a>
       </section>
     </article>
