@@ -61,7 +61,7 @@ export function AddressForm() {
           <p className="form-error">The address check didn’t finish. Try again.</p>
         )}
       </div>
-      <p id="address-help" className="form-help">This preview checks URL format. Live audits are unavailable.</p>
+      <p id="address-help" className="form-help">This preview checks URL format only.</p>
     </form>
   );
 }
