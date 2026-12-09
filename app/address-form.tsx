@@ -2,6 +2,7 @@
 
 import { startTransition, useActionState, useRef, useState, type FormEvent } from "react";
 import { validateAddress } from "./address-action";
+import { FieldSummary } from "./field-summary";
 import { LabSummary } from "./lab-summary";
 import type { AuditFailure, AuditReport, Device } from "./lib/audits/contract";
 import { MAX_ADDRESS_LENGTH, type AddressCheck } from "./lib/page-address";
@@ -121,7 +122,12 @@ export function AddressForm({ live }: { live: boolean }) {
           {live ? "Use a public webpage address without private information." : "This preview checks URL format only."}
         </p>
       </form>
-      {result?.status === "audit" && <LabSummary report={result.report} />}
+      {result?.status === "audit" && (
+        <div className="audit-summary">
+          <LabSummary report={result.report} />
+          <FieldSummary field={result.report.field} />
+        </div>
+      )}
     </>
   );
 }

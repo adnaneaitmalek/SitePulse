@@ -167,6 +167,30 @@ test("unsafe final targets never produce or cache a report, and query URLs skip 
   assert.equal(writes, 0);
 });
 
+test("CrUX uses the checked final URL and a field failure preserves the lab report", async () => {
+  const finalUrl = "https://example.com/final";
+  const seen: string[] = [];
+  const service = createAuditService({
+    store: memoryStore(),
+    dailyBudget: 1,
+    validateTarget: allowPublic,
+    async runProvider(address, device) {
+      return { ...normalizePageSpeed(fixture, address, device), finalUrl };
+    },
+    async lookupField(address, device) {
+      seen.push(`${address} ${device}`);
+      throw new Error("Field lookup failed");
+    },
+  });
+  const inputs = { url, device: "mobile" } as const;
+  const first = await service(inputs, "A", "first");
+  const second = await service(inputs, "A", "second");
+  assert.equal(first.lab.scores.performance, 0.76);
+  assert.deepEqual(first.field, { status: "unavailable", reason: "provider-error" });
+  assert.equal(second.cache, "hit");
+  assert.deepEqual(seen, [`${finalUrl} mobile`, `${finalUrl} mobile`]);
+});
+
 test("the HTTP boundary rejects cross-origin and invalid requests and sends safe errors without scores", async () => {
   const request = (payload: unknown, headers: HeadersInit = { "content-type": "application/json" }) =>
     new Request("http://localhost/api/audits", { method: "POST", headers, body: JSON.stringify(payload) });

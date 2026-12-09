@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { AuditReport, AuditRequest, AuditSnapshot, Device } from "./contract.ts";
+import type { AuditReport, AuditRequest, AuditSnapshot, Device, FieldData } from "./contract.ts";
 import { AuditError } from "./errors.ts";
 import { validatePublicTarget } from "./public-target.ts";
 import type { AuditStore } from "./store.ts";
@@ -8,24 +8,36 @@ type AuditDependencies = {
   store: AuditStore;
   runProvider: (url: string, device: Device) => Promise<AuditSnapshot>;
   dailyBudget: number;
+  lookupField?: (finalUrl: string, device: Device) => Promise<FieldData>;
   validateTarget?: typeof validatePublicTarget;
   onCacheWriteFailure?: () => void;
 };
 
-type LabResult = {
+type AuditResult = {
   snapshot: AuditSnapshot;
   cache: "hit" | "miss";
+  field: FieldData;
 };
 
 export function createAuditService({
   store,
   runProvider,
   dailyBudget,
+  lookupField,
   validateTarget = validatePublicTarget,
   onCacheWriteFailure = () => {},
 }: AuditDependencies) {
-  const inFlight = new Map<string, Promise<LabResult>>();
+  const inFlight = new Map<string, Promise<AuditResult>>();
   const prefix = "sitepulse:psi:v1";
+
+  async function loadField(finalUrl: string, device: Device): Promise<FieldData> {
+    if (!lookupField) return { status: "unavailable", reason: "not-configured" };
+    try {
+      return await lookupField(finalUrl, device);
+    } catch {
+      return { status: "unavailable", reason: "provider-error" };
+    }
+  }
 
   async function run(
     url: string,
@@ -33,11 +45,11 @@ export function createAuditService({
     cacheKey: string,
     fresh: boolean,
     cacheable: boolean,
-  ): Promise<LabResult> {
+  ): Promise<AuditResult> {
     const cached = cacheable && !fresh ? await store.get(cacheKey) : null;
     if (cached?.requestedUrl === url && cached.device === device) {
       await validateTarget(cached.finalUrl, true);
-      return { snapshot: cached, cache: "hit" };
+      return { snapshot: cached, cache: "hit", field: await loadField(cached.finalUrl, device) };
     }
 
     const retryAfter = await store.consume(`${prefix}:quota:global`, dailyBudget, 86_400);
@@ -46,6 +58,7 @@ export function createAuditService({
     const providerSnapshot = await runProvider(url, device);
     const finalUrl = await validateTarget(providerSnapshot.finalUrl, true);
     const snapshot = { ...providerSnapshot, finalUrl };
+    const field = loadField(finalUrl, device);
     if (cacheable && !new URL(finalUrl).search) {
       try {
         await store.put(cacheKey, snapshot);
@@ -53,7 +66,7 @@ export function createAuditService({
         onCacheWriteFailure();
       }
     }
-    return { snapshot, cache: "miss" };
+    return { snapshot, cache: "miss", field: await field };
   }
 
   return async function audit(input: AuditRequest, clientKey: string, requestId: string): Promise<AuditReport> {
@@ -75,13 +88,13 @@ export function createAuditService({
         .finally(() => inFlight.delete(operationKey));
       inFlight.set(operationKey, pending);
     }
-    const { snapshot, cache } = await pending;
+    const { snapshot, cache, field } = await pending;
     return {
       ...snapshot,
       schemaVersion: 1,
       requestId,
       cache: joined && cache === "miss" ? "coalesced" : cache,
-      field: { status: "unavailable", reason: "not-integrated" },
+      field,
     };
   };
 }

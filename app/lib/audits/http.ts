@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { MAX_ADDRESS_LENGTH } from "../page-address.ts";
-import type { AuditRequest } from "./contract.ts";
+import type { AuditRequest, FieldData } from "./contract.ts";
 import { AuditError } from "./errors.ts";
 import { readJson, record } from "./json.ts";
 import type { createAuditService } from "./service.ts";
@@ -13,6 +13,7 @@ function log(
   outcome: string,
   device?: AuditRequest["device"],
   cache?: string,
+  field?: FieldData,
 ) {
   console.info(JSON.stringify({
     event: "sitepulse.audit",
@@ -22,6 +23,8 @@ function log(
     outcome,
     device,
     cache,
+    fieldStatus: field?.status,
+    fieldReason: field?.status === "unavailable" ? field.reason : undefined,
   }));
 }
 
@@ -56,7 +59,7 @@ export function auditHandler(audit: Audit | null, clientKey: (request: Request) 
       requestedDevice = device;
       if (!audit) throw new AuditError("AUDIT_UNAVAILABLE");
       const result = await audit({ url, device, fresh }, clientKey(request), requestId);
-      log(requestId, started, "success", device, result.cache);
+      log(requestId, started, "success", device, result.cache, result.field);
       return Response.json(result, { headers });
     } catch (error) {
       const failure = error instanceof AuditError ? error : new AuditError("AUDIT_UNAVAILABLE");

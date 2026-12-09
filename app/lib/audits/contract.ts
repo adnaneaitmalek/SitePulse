@@ -43,11 +43,43 @@ export type AuditSnapshot = {
   };
 };
 
+export const coreWebVitals = {
+  lcp: { label: "Main content load (LCP)", providerId: "largest_contentful_paint", unit: "ms", good: 2500, poor: 4000 },
+  inp: { label: "Interaction response (INP)", providerId: "interaction_to_next_paint", unit: "ms", good: 200, poor: 500 },
+  cls: { label: "Layout shift (CLS)", providerId: "cumulative_layout_shift", unit: "unitless", good: 0.1, poor: 0.25 },
+} as const;
+
+export type CruxFormFactor = "PHONE" | "DESKTOP";
+export type CruxRating = "good" | "needs-improvement" | "poor";
+export type CruxReading<Unit extends "ms" | "unitless" = "ms" | "unitless"> = {
+  p75: number;
+  unit: Unit;
+  rating: CruxRating;
+};
+
+export type CruxData = {
+  status: "available";
+  provider: "chrome-ux-report";
+  scope: "url" | "origin";
+  address: string;
+  formFactor: CruxFormFactor;
+  collectionPeriod: { firstDate: string; lastDate: string };
+  metrics: {
+    [MetricId in keyof typeof coreWebVitals]: CruxReading<(typeof coreWebVitals)[MetricId]["unit"]> | null;
+  };
+  assessment: "pass" | "fail" | "incomplete";
+};
+
+export type FieldData =
+  | CruxData
+  | { status: "no-data"; formFactor: CruxFormFactor }
+  | { status: "unavailable"; reason: "not-configured" | "provider-error" | "rate-limited" | "timeout" };
+
 export type AuditReport = AuditSnapshot & {
   schemaVersion: 1;
   requestId: string;
   cache: "hit" | "miss" | "coalesced";
-  field: { status: "unavailable"; reason: "not-integrated" };
+  field: FieldData;
 };
 
 export type AuditFailure = {

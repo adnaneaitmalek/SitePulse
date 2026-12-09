@@ -5,9 +5,15 @@ import { AuditError } from "./errors.ts";
 import { readJson, record } from "./json.ts";
 
 export interface AuditStore {
-  consume(key: string, limit: number, seconds: number): Promise<number>;
+  consume(key: string, limit: number, seconds: number, deadline?: AbortSignal): Promise<number>;
   get(key: string): Promise<AuditSnapshot | null>;
   put(key: string, report: AuditSnapshot): Promise<void>;
+}
+
+export interface CruxCache extends Pick<AuditStore, "consume"> {
+  // Undefined is a cache miss. Null is a confirmed absence of coverage.
+  readCrux(key: string, deadline: AbortSignal): Promise<unknown>;
+  writeCrux(key: string, value: unknown, ttl: number, deadline: AbortSignal): Promise<void>;
 }
 
 const consumeQuota = `
@@ -62,14 +68,15 @@ function isCachedSnapshot(value: unknown): value is AuditSnapshot {
     });
 }
 
-export function redisAuditStore(endpoint: URL, token: string, fetcher = fetch): AuditStore {
-  async function run(command: (string | number)[]) {
+export function redisAuditStore(endpoint: URL, token: string, fetcher = fetch): AuditStore & CruxCache {
+  async function run(command: (string | number)[], deadline?: AbortSignal) {
+    const timeout = AbortSignal.timeout(2_000);
     try {
       const response = await fetcher(endpoint, {
         method: "POST",
         headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
         body: JSON.stringify(command),
-        signal: AbortSignal.timeout(2_000),
+        signal: deadline ? AbortSignal.any([deadline, timeout]) : timeout,
         redirect: "error",
         cache: "no-store",
       });
@@ -86,8 +93,8 @@ export function redisAuditStore(endpoint: URL, token: string, fetcher = fetch): 
   }
 
   return {
-    async consume(key, limit, seconds) {
-      const result = await run(["EVAL", consumeQuota, 1, key, limit, seconds]);
+    async consume(key, limit, seconds, deadline) {
+      const result = await run(["EVAL", consumeQuota, 1, key, limit, seconds], deadline);
       if (typeof result !== "number" || !Number.isInteger(result) || result < 0) {
         throw new AuditError("AUDIT_UNAVAILABLE");
       }
@@ -106,6 +113,18 @@ export function redisAuditStore(endpoint: URL, token: string, fetcher = fetch): 
     },
     async put(key, report) {
       await run(["SET", key, JSON.stringify(report), "EX", 900]);
+    },
+    async readCrux(key, deadline) {
+      const cached = await run(["GET", key], deadline);
+      if (typeof cached !== "string") return undefined;
+      try {
+        return JSON.parse(cached) as unknown;
+      } catch {
+        return undefined;
+      }
+    },
+    async writeCrux(key, value, ttl, deadline) {
+      await run(["SET", key, JSON.stringify(value), "EX", ttl], deadline);
     },
   };
 }
