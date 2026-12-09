@@ -1,0 +1,9 @@
+/node_modules/
+/.next/
+/out/
+/.vercel/
+/.playwright-cli/
+next-env.d.ts
+*.tsbuildinfo
+.env*
+!.env.example
