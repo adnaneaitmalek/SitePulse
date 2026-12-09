@@ -119,6 +119,7 @@ h1, h2, p { margin: 0; }
 }
 
 .address-form {
+  container: address-form / inline-size;
   min-width: 0;
   margin-top: 1.5rem;
   padding: clamp(1.25rem, 3vw, 2rem);
@@ -236,8 +237,11 @@ h1, h2, p { margin: 0; }
 @media (max-width: 36rem) {
   .site-header { min-height: 4.25rem; }
   .hero { padding-block: 2.5rem 2.25rem; }
-  .form-row { flex-direction: column; }
   .report-benefits dl > div { grid-template-columns: 1fr; gap: 0.25rem; }
+}
+
+@container address-form (max-width: 23rem) {
+  .form-row { flex-direction: column; }
 }
 
 @media (prefers-reduced-motion: no-preference) {
