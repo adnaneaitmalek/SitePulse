@@ -6,17 +6,18 @@ import { LabSummary } from "./lab-summary";
 import type { AuditFailure, AuditReport, Device } from "./lib/audits/contract";
 import { MAX_ADDRESS_LENGTH, type AddressCheck } from "./lib/page-address";
 
-type CheckResult = AddressCheck | { status: "error"; message: string } | { status: "audit" };
-type FormResult = { address: string; result: CheckResult; report?: AuditReport } | null;
+type CheckResult = AddressCheck | { status: "error"; message: string } | { status: "audit"; report: AuditReport };
+type FormResult = { address: string; device: Device; result: CheckResult } | null;
 
 export function AddressForm({ live }: { live: boolean }) {
   const input = useRef<HTMLInputElement>(null);
   const [address, setAddress] = useState("");
   const [deviceChoice, setDeviceChoice] = useState<Device>("mobile");
   const [lastCheck, submit, pending] = useActionState(
-    async (previous: FormResult, data: FormData): Promise<FormResult> => {
+    async (_previous: FormResult, data: FormData): Promise<FormResult> => {
       const submitted = String(data.get("address") ?? "");
       const device: Device = data.get("device") === "desktop" ? "desktop" : "mobile";
+      const submission = { address: submitted, device };
       try {
         if (live) {
           const response = await fetch("/api/audits", {
@@ -25,35 +26,36 @@ export function AddressForm({ live }: { live: boolean }) {
             body: JSON.stringify({ url: submitted, device }),
           });
           if (response.ok) {
-            return { address: submitted, result: { status: "audit" }, report: await response.json() as AuditReport };
+            const report: AuditReport = await response.json();
+            return { ...submission, result: { status: "audit", report } };
           }
           const { error } = await response.json() as AuditFailure;
           const invalid = response.status === 400 || response.status === 422;
           if (invalid) input.current?.focus();
           return {
-            address: submitted,
+            ...submission,
             result: { status: invalid ? "invalid" : "error", message: error.message },
-            report: previous?.report,
           };
         }
         const validation = await validateAddress(submitted);
         if (validation.status === "invalid") input.current?.focus();
-        return { address: submitted, result: validation };
+        return { ...submission, result: validation };
       } catch {
         return {
-          address: submitted,
+          ...submission,
           result: {
             status: "error",
             message: live ? "The audit didn’t finish. Try again." : "The address check didn’t finish. Try again.",
           },
-          report: previous?.report,
         };
       }
     },
     null,
   );
-  const result = lastCheck?.address === address ? lastCheck.result : null;
-  const invalid = !pending && result?.status === "invalid";
+  const result = !pending && lastCheck?.address === address && lastCheck.device === deviceChoice
+    ? lastCheck.result
+    : null;
+  const invalid = result?.status === "invalid";
 
   function submitForm(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -92,13 +94,13 @@ export function AddressForm({ live }: { live: boolean }) {
         <div id="address-message" className="form-result" role="status" aria-atomic="true">
           {pending && <p>{live ? "Running a Lighthouse lab test…" : "Checking the address format…"}</p>}
           {invalid && <p className="form-error">{result.message}</p>}
-          {!pending && result?.status === "valid" && (
+          {result?.status === "valid" && (
             <p><strong>Address format looks good.</strong> <span className="checked-url">{result.url}</span></p>
           )}
-          {!pending && result?.status === "error" && (
+          {result?.status === "error" && (
             <p className="form-error">{result.message}</p>
           )}
-          {!pending && result?.status === "audit" && <p>Lighthouse results are ready below.</p>}
+          {result?.status === "audit" && <p>Lighthouse results are ready below.</p>}
         </div>
         {live && (
           <div className="device-choice">
@@ -119,7 +121,7 @@ export function AddressForm({ live }: { live: boolean }) {
           {live ? "Use a public webpage address without private information." : "This preview checks URL format only."}
         </p>
       </form>
-      {lastCheck?.report && <LabSummary report={lastCheck.report} />}
+      {result?.status === "audit" && <LabSummary report={result.report} />}
     </>
   );
 }

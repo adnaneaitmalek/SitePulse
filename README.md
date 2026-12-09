@@ -31,4 +31,6 @@ curl -X POST http://localhost:3000/api/audits \
 
 The service calls Google, which performs page navigation. SitePulse never makes an HTTP request to the submitted address. DNS checks cover the requested hostname and Google's reported final hostname. Google controls intermediary redirects and its own DNS resolution. Submit public URLs without credentials or sensitive query values. The service does not cache requested or final URLs with a query string.
 
+Run `npm run test:browser` with Google Chrome installed to check that changing the URL or device never shows scores for the previous selection. These regression tests use controlled API responses and require no service credentials.
+
 See the [v1 product and engineering brief](docs/sitepulse-v1.md) for the journey, design system and audit contract.

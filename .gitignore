@@ -3,6 +3,7 @@
 /out/
 /.vercel/
 /.playwright-cli/
+/test-results/
 next-env.d.ts
 *.tsbuildinfo
 .env*
