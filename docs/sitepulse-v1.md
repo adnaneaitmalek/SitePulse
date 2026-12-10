@@ -46,18 +46,20 @@ Use one TypeScript Next.js App Router project and a Node.js Route Handler on Ver
 
 ## Visual direction
 
-An editorial diagnostic sheet with warm paper, pine-black text, and citrine for the primary action. Lead with a large, short heading and a roomy URL field. Use a compact ruled method panel for the two kinds of evidence, and carry the same grammar into the report. No generic dashboard sidebar is needed for a one-page audit.
+ADN-26 uses an editorial landing page and a wide, ruled report workspace. Seline informed the concise entry and WebPulse the spacing and metric hierarchy. DebugBear informed the prominent source, scope, and device labels. [Seline](https://seline.com/) · [WebPulse](https://dribbble.com/shots/27175459-WebPulse-Website-Performance-Analytics-Dashboard-UI) · [DebugBear](https://www.debugbear.com/docs/rum/real-user-monitoring)
 
 | Element | Rule |
 | --- | --- |
-| Color | Paper `#F7F7EF`, ink `#17251D`, muted `#4E6053`, divider `#D5DCD0`, deep pine `#11271D`, action `#DDFC73`, error `#982C2C`. Give semantic states written labels and test foreground contrast. |
-| Type | Instrument Sans for headings and UI, IBM Plex Mono for provenance, URLs and measurements. Use tabular numerals where values compare. |
-| Layout | Single content frame with an approximately 74 rem maximum, 24–48 px gutters on larger screens and 20 px on phones. Desktop entry pairs a wide form column with a narrow method panel. Phone puts the form before the method panel. Use an 8 px rhythm, modest 8–12 px corners and borders for structure. |
+| Color | Paper `#F5F7F6`, white evidence surfaces, ink `#172321`, muted text `#50625E`, divider `#D8E1DE`, and action teal `#085B50`. Give semantic states written labels. |
+| Type | Geist for UI and headings after comparing it with Manrope in Chrome on desktop and mobile. Use IBM Plex Mono sparingly for URL and source detail and tabular numerals wherever values align. |
+| Layout | The landing and active analysis use a 43 rem column. Reports use the shared 86 rem frame with responsive gutters. The route header keeps the brand and only controls relevant to the current page. |
 | Controls | Solid primary action, text links, native form and disclosures, restrained focus ring, no hover-only evidence. Use short motion only for direct feedback and honor reduced motion. |
 
-- Dribbble’s WebPulse concept groups related vitals effectively. Use aligned metrics in a single evidence section. The trend cards belong to an ongoing monitoring product. [WebPulse](https://dribbble.com/shots/27175459-WebPulse-Website-Performance-Analytics-Dashboard-UI)
-- Behance’s Slabo case study uses Instrument Sans and a deliberate mint-to-dark palette across entry and analytics surfaces. Use the type family to connect the pages, with SitePulse’s warmer paper and sharper citrine as its own palette. [Slabo](https://www.behance.net/gallery/249547785/Slabo-SaaS-Analytics-Dashboard-UI-Design)
-- PageSpeed Insights gets visitors from one URL field to evidence. GTmetrix's summary emphasizes its top issues. Combine the short entry with one clear action at the top of a report and disclosures for deeper evidence. [PageSpeed Insights](https://pagespeed.web.dev/) · [GTmetrix report guide](https://gtmetrix.com/blog/everything-you-need-to-know-about-the-new-gtmetrix-report-powered-by-lighthouse/)
+## Audit navigation
+
+Submitting the form creates an opaque ID and saves the requested URL and device in the current tab. `/analyzing/[id]` stores the running state before it calls the existing audit API. A tab keeps at most the five most recent inactive analyses, expiring records after 24 hours. The temporary record also holds the completed report so a reload can render it immediately after browser state is read.
+
+The analyzing route replaces itself with `/report/[id]` on success. Back returns to entry and Forward can reopen the report. Navigating away in the app leaves the active request intact. Refreshing an interrupted request offers an explicit retry and honors a known server retry interval. Retrying uses the normal audit cache policy. A report link requires the originating browser session. Persistent sharing is a separate product decision.
 
 ## Delivery sequence
 
