@@ -159,10 +159,11 @@
 }
 .report-scale--score span { background: var(--paper); border-color: var(--pine); box-shadow: 0 0 0 1px var(--paper); }
 .audit-score-ticks { position: relative; height: 1rem; margin-top: 0.45rem; color: #d7e3d6; font: 0.67rem/1 var(--mono); }
-.audit-score-ticks span { position: absolute; }
-.audit-score-ticks span:nth-child(2) { left: 50%; transform: translateX(-50%); }
-.audit-score-ticks span:nth-child(3) { left: 90%; transform: translateX(-50%); }
-.audit-score-ticks span:last-child { right: 0; }
+.audit-score-ticks span { position: absolute; transform: translateX(-50%); }
+.audit-score-ticks span:first-child { left: 0; }
+.audit-score-ticks span:nth-child(2) { left: 50%; }
+.audit-score-ticks span:nth-child(3) { left: 90%; }
+.audit-score-ticks span:last-child { left: 100%; }
 
 .audit-help { margin-top: 0.5rem; }
 .audit-help summary {
