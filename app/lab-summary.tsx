@@ -1,12 +1,4 @@
-import { categoryLabels, type AuditSnapshot } from "./lib/audits/contract";
-import { ReportScale } from "./report-scale";
-
-const supportingCategories = ["accessibility", "best-practices", "seo"] as const;
-const categoryDescriptions = {
-  accessibility: "Common barriers to using the page.",
-  "best-practices": "Common browser and page setup issues.",
-  seo: "Basic checks for search visibility.",
-};
+import { categories, categoryLabels, type AuditSnapshot } from "./lib/audits/contract";
 
 const scoreRatings = { good: "Good", fair: "Needs improvement", poor: "Poor" };
 
@@ -23,54 +15,37 @@ function scoreBand(score: number) {
 }
 
 export function LabSummary({ lab }: { lab: AuditSnapshot["lab"] }) {
-  const performance = lab.scores.performance === null ? null : Math.round(lab.scores.performance * 100);
-
   return (
     <section id="audit-scores" className="audit-section" aria-labelledby="lab-title" tabIndex={-1}>
       <div className="audit-section-heading">
-        <h3 id="lab-title">Lighthouse lab results</h3>
+        <h2 id="lab-title">Lighthouse lab results</h2>
         <p>One controlled test · Lighthouse {lab.lighthouseVersion}</p>
       </div>
-      <div className="audit-scoreboard">
-        <div className="audit-primary">
-          <h4>Performance</h4>
-          {performance === null ? (
-            <>
-              <p className="audit-score-missing">Unavailable</p>
-              <p className="audit-primary-copy">Lighthouse didn’t return a performance score for this run.</p>
-            </>
-          ) : (
-            <>
-              <p className="audit-score"><strong>{performance}</strong><span>{" / 100"}</span></p>
-              <p className={`audit-rating audit-rating--${scoreBand(performance)}`}>{scoreRatings[scoreBand(performance)]}</p>
-              <ReportScale value={performance} maximum={100} first={50} second={90} highIsGood />
-              <div className="audit-score-ticks" aria-hidden="true"><span>0</span><span>50</span><span>90</span><span>100</span></div>
-            </>
-          )}
-        </div>
-        <dl className="audit-category-list">
-          {supportingCategories.map((category) => {
-            const value = lab.scores[category];
-            const score = value === null ? null : Math.round(value * 100);
-            return (
-              <div key={category}>
-                <dt>{categoryLabels[category]}<span>{categoryDescriptions[category]}</span></dt>
-                <dd>
-                  {score === null ? <span className="audit-missing">Unavailable</span> : (
-                    <>
-                      <strong>{score} <small>/ 100</small></strong>
-                      <span className={`audit-rating audit-rating--${scoreBand(score)}`}>{scoreRatings[scoreBand(score)]}</span>
-                    </>
-                  )}
-                </dd>
-              </div>
-            );
-          })}
-        </dl>
-      </div>
+      <dl className="audit-scoreboard">
+        {categories.map((category) => {
+          const value = lab.scores[category];
+          const score = value === null ? null : Math.round(value * 100);
+          const band = score === null ? null : scoreBand(score);
+          return (
+            <div className="audit-score-cell" key={category}>
+              <dt>{categoryLabels[category]}</dt>
+              <dd>
+                {score === null || band === null ? (
+                  <span className="audit-missing">Unavailable</span>
+                ) : (
+                  <>
+                    <div className="audit-score"><strong>{score}</strong><small>{" / 100"}</small></div>
+                    <span className={`audit-rating audit-rating--${band}`}>{scoreRatings[band]}</span>
+                  </>
+                )}
+              </dd>
+            </div>
+          );
+        })}
+      </dl>
       <details className="audit-help">
         <summary>How Lighthouse scores work</summary>
-        <p>Each category has a separate score. Scores of 90–100 are good, 50–89 need improvement, and 0–49 are poor. Results can vary between tests. Automated accessibility checks cover only some barriers.</p>
+        <p>Each category has a separate score. Scores of 90–100 are good, 50–89 need improvement, and 0–49 are poor. Results can vary between tests. Accessibility checks for common barriers, best practices checks browser and page setup, and SEO checks basic search visibility. Automated checks cover only some issues.</p>
       </details>
     </section>
   );
@@ -80,8 +55,8 @@ export function LabMeasurements({ metrics }: { metrics: AuditSnapshot["lab"]["me
   return (
     <section id="audit-measurements" className="audit-section" aria-labelledby="measurement-title" tabIndex={-1}>
       <div className="audit-section-heading">
-        <h3 id="measurement-title">Lab measurements</h3>
-        <p>Measured during the Lighthouse run</p>
+        <h2 id="measurement-title">Lab measurements</h2>
+        <p>Open a measurement to see what it means.</p>
       </div>
       {metrics.length === 0 ? <p className="audit-empty">Lighthouse didn’t return individual measurements for this run.</p> : (
         <div className="audit-measurement-list">

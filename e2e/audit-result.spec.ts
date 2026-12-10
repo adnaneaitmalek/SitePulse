@@ -60,52 +60,58 @@ test.beforeEach(async ({ page }) => {
 
 test("a failed audit for another URL clears the previous report", async ({ page }) => {
   const url = page.getByRole("textbox", { name: "Webpage address" });
-  const submit = page.getByRole("button", { name: "Run audit" });
+  const submit = page.getByRole("button", { name: "Analyze page" });
   const panel = page.getByRole("region", { name: "Lighthouse lab results" });
 
   await url.fill(firstUrl);
   await submit.click();
   await expect(panel.getByText("82 / 100", { exact: true })).toBeVisible();
 
+  await page.getByRole("link", { name: "New analysis" }).click();
   await url.fill(secondUrl);
   await expect(panel).toHaveCount(0);
   await submit.click();
   await expect(page.getByText("This page could not be reached.")).toBeVisible();
   await expect(panel).toHaveCount(0);
 
-  await url.fill(firstUrl);
+  await page.getByRole("link", { name: "Edit address" }).click();
+  await expect(url).toHaveValue(secondUrl);
   await expect(panel).toHaveCount(0);
 });
 
 test("switching devices hides the old report until the new audit succeeds", async ({ page }) => {
   const url = page.getByRole("textbox", { name: "Webpage address" });
   const device = page.getByRole("combobox", { name: "Test device" });
-  const submit = page.getByRole("button", { name: "Run audit" });
+  const submit = page.getByRole("button", { name: "Analyze page" });
   const panel = page.getByRole("region", { name: "Lighthouse lab results" });
 
   await url.fill(firstUrl);
   await submit.click();
   await expect(panel.getByText("82 / 100", { exact: true })).toBeVisible();
 
+  await page.getByRole("link", { name: "New analysis" }).click();
+  await url.fill(firstUrl);
   await device.selectOption("desktop");
   await expect(panel).toHaveCount(0);
   await submit.click();
   await expect(panel.getByText("96 / 100", { exact: true })).toBeVisible();
   await expect(page.getByRole("article", { name: "example.com" })).toContainText("Desktop");
+  await expect(page.getByRole("region", { name: "Chrome visitor data" })).toContainText("isn’t enabled for this deployment");
   await expect(panel.getByText("82 / 100", { exact: true })).toHaveCount(0);
-  await expect(device).toHaveValue("desktop");
+  await expect(page).toHaveURL(/\/report\//);
 });
 
 test("field data at phone width shows the scope, date window, units and missing metrics separately", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("textbox", { name: "Webpage address" }).fill(firstUrl);
-  await page.getByRole("button", { name: "Run audit" }).click();
+  await page.getByRole("button", { name: "Analyze page" }).click();
   const lab = page.getByRole("region", { name: "Lighthouse lab results" });
   const field = page.getByRole("region", { name: "Chrome visitor data" });
 
   await expect(lab.getByText("82 / 100", { exact: true })).toBeVisible();
   await expect(field).toContainText("Whole site · Phone");
-  await expect(field).toContainText("2026-11-10 to 2026-12-07");
+  await expect(field.locator("time")).toHaveText(["Nov 10", "Dec 7, 2026"]);
+  await expect(field.locator("time").first()).toHaveAttribute("datetime", "2026-11-10");
   await expect(field).toContainText("2,500 ms");
   await expect(field.getByText("0.12", { exact: true })).toBeVisible();
   await expect(field.getByText("Needs improvement", { exact: true })).toBeVisible();
@@ -114,15 +120,118 @@ test("field data at phone width shows the scope, date window, units and missing 
   await expect(field.getByText("82 / 100", { exact: true })).toHaveCount(0);
 });
 
-test("report navigation and measurement explanations work with the keyboard", async ({ page }) => {
+test("reload and browser history reopen the finished report without another request", async ({ page }) => {
+  let calls = 0;
+  await page.route("**/api/audits", async (route) => {
+    calls += 1;
+    await route.fulfill({ json: report(firstUrl, "mobile") });
+  });
+  await page.getByRole("textbox", { name: "Webpage address" }).fill(firstUrl);
+  await page.getByRole("button", { name: "Analyze page" }).click();
+  await expect(page).toHaveURL(/\/report\//);
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "example.com", level: 1 })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole("button", { name: "Analyze page" })).toBeEnabled();
+  await page.goForward();
+  await expect(page.getByRole("heading", { name: "example.com", level: 1 })).toBeVisible();
+  expect(calls).toBe(1);
+});
+
+test("leaving and returning while an audit runs keeps the same request", async ({ page }) => {
+  let calls = 0;
+  let finish!: () => void;
+  const held = new Promise<void>((resolve) => { finish = resolve; });
+  await page.route("**/api/audits", async (route) => {
+    calls += 1;
+    await held;
+    await route.fulfill({ json: report(firstUrl, "mobile") });
+  });
+  await page.getByRole("textbox", { name: "Webpage address" }).fill(firstUrl);
+  await page.getByRole("button", { name: "Analyze page" }).click();
+  await expect(page.getByRole("heading", { name: "Analyzing your page" })).toBeVisible();
+  await expect.poll(() => calls).toBe(1);
+  await page.goBack();
+  await expect(page.getByRole("button", { name: "Analyze page" })).toBeEnabled();
+  await page.goForward();
+  await expect(page.getByText("Waiting for the Lighthouse audit", { exact: false })).toBeVisible();
+  finish();
+  await expect(page).toHaveURL(/\/report\//);
+  expect(calls).toBe(1);
+});
+
+test("refresh during a run requires an explicit retry", async ({ page }) => {
+  let calls = 0;
+  let finish!: () => void;
+  const held = new Promise<void>((resolve) => { finish = resolve; });
+  await page.route("**/api/audits", async (route) => {
+    calls += 1;
+    if (calls === 1) {
+      await held;
+      await route.abort().catch(() => {});
+      return;
+    }
+    await route.fulfill({ json: report(firstUrl, "mobile") });
+  });
+  await page.getByRole("textbox", { name: "Webpage address" }).fill(firstUrl);
+  await page.getByRole("button", { name: "Analyze page" }).click();
+  await expect.poll(() => calls).toBe(1);
+  await page.reload();
+  await expect(page.getByText(/analysis was interrupted/i)).toBeVisible();
+  expect(calls).toBe(1);
+  finish();
+  await page.getByRole("button", { name: "Retry analysis" }).click();
+  await expect(page).toHaveURL(/\/report\//);
+  expect(calls).toBe(2);
+});
+
+test("unknown report links explain how to start an analysis", async ({ page }) => {
+  await page.goto("/report/00000000-0000-0000-0000-000000000000");
+  await expect(page.getByRole("heading", { name: "Report unavailable" })).toBeVisible();
+  await page.getByRole("link", { name: "Start a new analysis" }).click();
+  await expect(page.getByRole("textbox", { name: "Webpage address" })).toBeVisible();
+});
+
+test("keyboard validation returns focus to the address and Enter launches the analysis", async ({ page }) => {
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("link", { name: "Skip to content" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  const address = page.getByRole("textbox", { name: "Webpage address" });
+  await expect(address).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Enter a webpage address to continue.")).toBeVisible();
+  await expect(address).toBeFocused();
+  await address.fill(firstUrl);
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/report\//);
+});
+
+test("a temporary failure honors Retry-After without issuing a background retry", async ({ page }) => {
+  let calls = 0;
+  await page.route("**/api/audits", async (route) => {
+    calls += 1;
+    await route.fulfill(calls === 1 ? {
+      status: 503,
+      headers: { "retry-after": "1" },
+      json: { requestId: "browser-fixture", error: { code: "AUDIT_UNAVAILABLE", message: "The audit service is temporarily unavailable." } },
+    } : { json: report(firstUrl, "mobile") });
+  });
+  await page.getByRole("textbox", { name: "Webpage address" }).fill(firstUrl);
+  await page.getByRole("button", { name: "Analyze page" }).click();
+  await expect(page.getByRole("button", { name: "Retry shortly" })).toBeDisabled();
+  const retry = page.getByRole("button", { name: "Retry analysis" });
+  await expect(retry).toBeEnabled();
+  expect(calls).toBe(1);
+  await retry.click();
+  await expect(page).toHaveURL(/\/report\//);
+  expect(calls).toBe(2);
+});
+
+test("report navigation and explanations work with the keyboard", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.getByRole("textbox", { name: "Webpage address" }).fill(firstUrl);
-  await page.getByRole("button", { name: "Run audit" }).click();
-  const reportLink = page.getByRole("link", { name: "View audit report" });
-  await reportLink.focus();
-  await reportLink.press("Enter");
-  await expect(page.getByRole("article", { name: "example.com" })).toBeFocused();
-
+  await page.getByRole("button", { name: "Analyze page" }).click();
   const navigation = page.getByRole("navigation", { name: "Audit sections" });
   const measurementLink = navigation.getByRole("link", { name: "Lab measurements" });
   await measurementLink.focus();
@@ -133,6 +242,14 @@ test("report navigation and measurement explanations work with the keyboard", as
   await expect(measurements.locator("summary")).toBeFocused();
   await page.keyboard.press("Space");
   await expect(measurements.getByText(/largest visible image or block of text/)).toBeVisible();
+
+  await navigation.getByRole("link", { name: "Visitor data" }).press("Enter");
+  const field = page.getByRole("region", { name: "Chrome visitor data" });
+  await expect(field).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(field.locator("summary")).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(field.getByText(/each metric has its own scale/i)).toBeVisible();
 });
 
 test("a partial report distinguishes missing scores, measured zero and absent field data", async ({ page }) => {
@@ -146,10 +263,10 @@ test("a partial report distinguishes missing scores, measured zero and absent fi
   });
   await page.setViewportSize({ width: 320, height: 800 });
   await page.getByRole("textbox", { name: "Webpage address" }).fill(firstUrl);
-  await page.getByRole("button", { name: "Run audit" }).click();
-  const lab = page.getByRole("region", { name: "Lighthouse lab results" });
-  await expect(lab.getByText("0 / 100", { exact: true })).toBeVisible();
-  await expect(lab.getByText(/didn’t return a performance score/)).toBeVisible();
+  await page.getByRole("button", { name: "Analyze page" }).click();
+  const scores = page.getByRole("region", { name: "Lighthouse lab results" }).locator("dl");
+  await expect(scores.getByText("0 / 100", { exact: true })).toBeVisible();
+  await expect(scores.getByText("Unavailable", { exact: true })).toHaveCount(3);
   await expect(page.getByRole("region", { name: "Chrome visitor data" })).toContainText("has no visitor data");
   await expect(page.getByRole("region", { name: "Lab measurements" })).toContainText("didn’t return individual measurements");
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);

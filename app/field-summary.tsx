@@ -18,12 +18,16 @@ const assessments = {
   incomplete: "At least one metric is missing, so there’s no overall assessment.",
 };
 
+const collectionDate = new Intl.DateTimeFormat("en", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+const shortCollectionDate = new Intl.DateTimeFormat("en", { month: "short", day: "numeric", timeZone: "UTC" });
+
 function formatValue(value: number, unit: "ms" | "unitless") {
   return value.toLocaleString("en") + (unit === "ms" ? " ms" : "");
 }
 
 function FieldDetails({ field }: { field: Extract<FieldData, { status: "available" }> }) {
   const { firstDate, lastDate } = field.collectionPeriod;
+  const startFormat = firstDate.slice(0, 4) === lastDate.slice(0, 4) ? shortCollectionDate : collectionDate;
 
   return (
     <>
@@ -35,10 +39,14 @@ function FieldDetails({ field }: { field: Extract<FieldData, { status: "availabl
         </div>
         <div className="audit-field-period">
           <p>28-day collection window</p>
-          <p><time dateTime={firstDate}>{firstDate}</time>{" "}to{" "}<time dateTime={lastDate}>{lastDate}</time></p>
+          <p><time dateTime={firstDate}>{startFormat.format(new Date(firstDate))}</time>{" to "}
+            <time dateTime={lastDate}>{collectionDate.format(new Date(lastDate))}</time></p>
         </div>
       </div>
-      <p className="audit-assessment">{assessments[field.assessment]}</p>
+      <div className="audit-vitals-heading">
+        <p className="audit-assessment">{assessments[field.assessment]}</p>
+        <p>For each metric, about 75% of measured experiences were at or below the value shown.</p>
+      </div>
       <dl className="audit-field-list">
         {metricOrder.map((id) => {
           const definition = coreWebVitals[id];
@@ -67,7 +75,7 @@ function FieldDetails({ field }: { field: Extract<FieldData, { status: "availabl
       </dl>
       <details className="audit-help">
         <summary>How to read visitor data</summary>
-        <p>For each metric, 75% of measured experiences were at or below its value. The marker shows that value across the good, needs improvement, and poor ranges. Measurements above the scale are shown at its end.</p>
+        <p>The marker shows the measured value across the good, needs improvement, and poor ranges. Measurements above the scale appear at its end. Each metric has its own scale.</p>
       </details>
     </>
   );
@@ -75,20 +83,22 @@ function FieldDetails({ field }: { field: Extract<FieldData, { status: "availabl
 
 export function FieldSummary({ field }: { field: FieldData }) {
   return (
-    <section id="audit-field" className="audit-section audit-field" aria-labelledby="field-title" tabIndex={-1}>
+    <section id="audit-field" className="audit-section" aria-labelledby="field-title" tabIndex={-1}>
       <div className="audit-section-heading">
-        <h3 id="field-title">Chrome visitor data</h3>
-        <p>Real visits · Chrome UX Report</p>
+        <h2 id="field-title">Chrome visitor data</h2>
+        <p>Real visits measured by the Chrome UX Report</p>
       </div>
-      {field.status === "available" && <FieldDetails field={field} />}
-      {field.status === "no-data" && (
-        <p className="audit-empty">CrUX has no visitor data for this page or its site on {field.formFactor === "PHONE" ? "phones" : "desktop devices"}.</p>
-      )}
-      {field.status === "unavailable" && (
-        <p className="audit-empty">{field.reason === "not-configured"
-          ? "Chrome visitor data isn’t enabled for this deployment."
-          : "Chrome visitor data is temporarily unavailable. You can still use the Lighthouse lab results."}</p>
-      )}
+      <div className="audit-field">
+        {field.status === "available" && <FieldDetails field={field} />}
+        {field.status === "no-data" && (
+          <p className="audit-empty">The Chrome UX Report has no visitor data for this page or its site on {field.formFactor === "PHONE" ? "phones" : "desktop devices"}.</p>
+        )}
+        {field.status === "unavailable" && (
+          <p className="audit-empty">{field.reason === "not-configured"
+            ? "Chrome visitor data isn’t enabled for this deployment."
+            : "Chrome visitor data is temporarily unavailable. You can still use the Lighthouse lab results."}</p>
+        )}
+      </div>
     </section>
   );
 }
