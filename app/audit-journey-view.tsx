@@ -3,12 +3,10 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { DocumentNotice } from "./document-notice";
-import { FieldSummary } from "./field-summary";
-import { LabSummary } from "./lab-summary";
+import { AuditReportView } from "./audit-report";
 import { runJourney, useJourney } from "./lib/audit-journey";
 import { displayPageAddress, hasPageQuery } from "./lib/page-address";
-import { queryAnalysisReloadWarning, ReportReloadNotice } from "./query-reload-notice";
+import { queryAnalysisReloadWarning } from "./query-reload-notice";
 import { SiteHeader } from "./site-header";
 import { Icon } from "./ui-icon";
 
@@ -28,16 +26,7 @@ export function AuditJourneyView({ id, mode }: { id: string; mode: "analyzing" |
       <>
         <SiteHeader reportUrl={report.finalUrl} />
         <main id="main" tabIndex={-1} className="frame report-workspace">
-          <header className="workspace-intro">
-            <h1>Page report</h1>
-            <p className="checked-url">{displayPageAddress(report.finalUrl)}</p>
-            <ReportReloadNotice report={report} />
-          </header>
-          <DocumentNotice lab={report.lab} />
-          <div className="audit-summary">
-            <LabSummary report={report} />
-            <FieldSummary field={report.field} />
-          </div>
+          <AuditReportView report={report} />
         </main>
       </>
     );

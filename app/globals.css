@@ -293,22 +293,10 @@ main:focus { outline: 0; }
 .document-notice--unverified { color: var(--muted); }
 
 .checked-url { font-family: var(--mono); overflow-wrap: anywhere; }
-.workspace-intro { margin-bottom: 1rem; }
-.workspace-intro h1 { font-size: clamp(2.25rem, 5vw, 4rem); letter-spacing: -0.055em; }
-.workspace-intro .checked-url { margin-top: 0.45rem; color: var(--muted); font-size: 0.875rem; }
-.report-workspace { padding-block: clamp(2rem, 5vw, 4rem); }
+.report-workspace { padding-block: clamp(2rem, 4vw, 3rem); }
 
 .intro { max-width: 48ch; margin-top: 1.2rem; color: var(--muted); font-size: 1.125rem; line-height: 1.55; }
 .back-link { display: inline-flex; gap: 0.35rem; align-items: center; min-height: 44px; }
-.audit-summary { grid-column: 1 / -1; min-width: 0; }
-.result-section { padding-block: 1.5rem; border-top: 1px solid var(--line); }
-.result-section h2 { font-size: clamp(1.4rem, 3vw, 2rem); letter-spacing: -0.025em; }
-.result-section p { margin-top: 0.4rem; color: var(--muted); line-height: 1.5; }
-.lab-scores, .lab-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: 1rem; }
-.lab-scores > div, .lab-metrics > div { border-top: 1px solid var(--line); padding-block: 0.5rem; }
-.result-section dd { margin: 0.25rem 0 0; font-variant-numeric: tabular-nums; }
-.result-section summary { cursor: pointer; padding-block: 0.6rem; width: fit-content; }
-.collection-window time { white-space: nowrap; }
 
 .editorial { max-width: 45rem; padding-block: clamp(2rem, 6vw, 5.5rem); }
 .editorial .back-link:first-child { margin-bottom: 1.2rem; }

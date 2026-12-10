@@ -23,7 +23,7 @@ function report(url: string, device: Device): AuditReport {
         "best-practices": null,
         seo: null,
       },
-      metrics: [],
+      metrics: [{ id: "largest-contentful-paint", label: "Main content load", value: 1580, unit: "ms" }],
       findings: [],
     },
     field: device === "desktop" ? { status: "unavailable", reason: "not-configured" } : {
@@ -95,7 +95,8 @@ test("switching devices hides the old report until the new audit succeeds", asyn
   await expect(panel).toHaveCount(0);
   await submit.click();
   await expect(panel.getByText("96 / 100", { exact: true })).toBeVisible();
-  await expect(panel).toContainText("Desktop");
+  await expect(page.getByRole("article", { name: "example.com" })).toContainText("Desktop");
+  await expect(page.getByRole("region", { name: "Chrome visitor data" })).toContainText("isn’t enabled for this deployment");
   await expect(panel.getByText("82 / 100", { exact: true })).toHaveCount(0);
   await expect(page).toHaveURL(/\/report\//);
 });
@@ -109,9 +110,11 @@ test("field data at phone width shows the scope, date window, units and missing 
 
   await expect(lab.getByText("82 / 100", { exact: true })).toBeVisible();
   await expect(field).toContainText("Whole site · Phone");
-  await expect(field).toContainText("2026-11-10 to 2026-12-07");
+  await expect(field.locator("time")).toHaveText(["Nov 10", "Dec 7, 2026"]);
+  await expect(field.locator("time").first()).toHaveAttribute("datetime", "2026-11-10");
   await expect(field).toContainText("2,500 ms");
-  await expect(field).toContainText("0.12 · Needs improvement");
+  await expect(field.getByText("0.12", { exact: true })).toBeVisible();
+  await expect(field.getByText("Needs improvement", { exact: true })).toBeVisible();
   await expect(field.getByText("Unavailable", { exact: true })).toBeVisible();
   await expect(field).toContainText("there’s no overall assessment");
   await expect(field.getByText("82 / 100", { exact: true })).toHaveCount(0);
@@ -127,11 +130,11 @@ test("reload and browser history reopen the finished report without another requ
   await page.getByRole("button", { name: "Analyze page" }).click();
   await expect(page).toHaveURL(/\/report\//);
   await page.reload();
-  await expect(page.getByRole("heading", { name: "Page report" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "example.com", level: 1 })).toBeVisible();
   await page.goBack();
   await expect(page.getByRole("button", { name: "Analyze page" })).toBeEnabled();
   await page.goForward();
-  await expect(page.getByRole("heading", { name: "Page report" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "example.com", level: 1 })).toBeVisible();
   expect(calls).toBe(1);
 });
 
@@ -225,6 +228,50 @@ test("a temporary failure honors Retry-After without issuing a background retry"
   expect(calls).toBe(2);
 });
 
+test("report navigation and explanations work with the keyboard", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.getByRole("textbox", { name: "Webpage address" }).fill(firstUrl);
+  await page.getByRole("button", { name: "Analyze page" }).click();
+  const navigation = page.getByRole("navigation", { name: "Audit sections" });
+  const measurementLink = navigation.getByRole("link", { name: "Lab measurements" });
+  await measurementLink.focus();
+  await measurementLink.press("Enter");
+  const measurements = page.getByRole("region", { name: "Lab measurements" });
+  await expect(measurements).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(measurements.locator("summary")).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(measurements.getByText(/largest visible image or block of text/)).toBeVisible();
+
+  await navigation.getByRole("link", { name: "Visitor data" }).press("Enter");
+  const field = page.getByRole("region", { name: "Chrome visitor data" });
+  await expect(field).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(field.locator("summary")).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(field.getByText(/each metric has its own scale/i)).toBeVisible();
+});
+
+test("a partial report distinguishes missing scores, measured zero and absent field data", async ({ page }) => {
+  await page.route("**/api/audits", (route) => {
+    const value = report(firstUrl, "mobile");
+    value.lab.scores.performance = null;
+    value.lab.scores.accessibility = 0;
+    value.lab.metrics = [];
+    value.field = { status: "no-data", formFactor: "PHONE" };
+    return route.fulfill({ json: value });
+  });
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.getByRole("textbox", { name: "Webpage address" }).fill(firstUrl);
+  await page.getByRole("button", { name: "Analyze page" }).click();
+  const scores = page.getByRole("region", { name: "Lighthouse lab results" }).locator("dl");
+  await expect(scores.getByText("0 / 100", { exact: true })).toBeVisible();
+  await expect(scores.getByText("Unavailable", { exact: true })).toHaveCount(3);
+  await expect(page.getByRole("region", { name: "Chrome visitor data" })).toContainText("has no visitor data");
+  await expect(page.getByRole("region", { name: "Lab measurements" })).toContainText("didn’t return individual measurements");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+});
+
 test("back to start restores the form and submitting it again joins the same tab request", async ({ page }) => {
   let calls = 0;
   let finish!: () => void;
@@ -296,6 +343,153 @@ test("a matching server run waits for Retry-After and disables waiting animation
   await expect(page).toHaveURL(/\/report\//);
   expect(calls).toBe(2);
 });
+
+test("a cached failure identifies the error document above the original scores and scopes site-wide CrUX", async ({ page }) => {
+  const requested = "https://example.com/old-path";
+  const finalUrl = "https://example.com/error-page";
+  await page.route("**/api/audits", (route) => {
+    const value = report(requested, "mobile");
+    value.finalUrl = finalUrl;
+    value.cache = "hit";
+    value.lab.scores.performance = 1;
+    value.lab.findings = [{
+      id: "http-status-code", category: "seo", title: "Unsuccessful HTTP status code",
+      score: 0, evidence: { displayValue: "404", estimatedSavingsMs: null },
+    }];
+    return route.fulfill({ json: value });
+  });
+  await page.getByRole("textbox", { name: "Webpage address" }).fill(requested);
+  await page.getByRole("button", { name: "Analyze page" }).click();
+  const outcome = page.getByRole("region", { name: "Document outcome" });
+  const scores = page.getByRole("region", { name: "Lighthouse lab results" });
+  await expect(outcome).toContainText("Tested document returned HTTP 404");
+  await expect(outcome).toContainText("may measure an error page");
+  await expect(page.getByText(finalUrl, { exact: true })).toBeVisible();
+  await expect(page.getByText(requested, { exact: true })).toBeVisible();
+  await expect(page.getByText("Cached result", { exact: true })).toBeVisible();
+  await expect(scores.getByText("100 / 100", { exact: true })).toBeVisible();
+  expect(await outcome.evaluate((node) =>
+    Boolean(node.compareDocumentPosition(document.querySelector("#audit-scores")!) & Node.DOCUMENT_POSITION_FOLLOWING),
+  )).toBe(true);
+  await expect(page.getByRole("region", { name: "Chrome visitor data" })).toContainText("Whole-site assessment");
+});
+
+test("an unsuccessful response without the exact provider code only displays the supported outcome", async ({ page }) => {
+  await page.route("**/api/audits", (route) => {
+    const value = report(firstUrl, "mobile");
+    value.lab.documentOutcome = { state: "unsuccessful", statusCode: null };
+    return route.fulfill({ json: value });
+  });
+  await page.getByRole("textbox", { name: "Webpage address" }).fill(firstUrl);
+  await page.getByRole("button", { name: "Analyze page" }).click();
+  const outcome = page.getByRole("region", { name: "Document outcome" });
+  await expect(outcome).toContainText("unsuccessful HTTP response");
+  await expect(outcome).not.toContainText(/HTTP \d{3}/);
+});
+
+for (const width of [320, 390, 768, 1440]) {
+  test(`landing, waiting and report fit at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 850 });
+    const requested = firstUrl + "long-address-".repeat(12);
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    page.on("console", (message) => {
+      if (message.type() === "error" || message.type() === "warning") errors.push(message.text());
+    });
+    const held = Promise.withResolvers<void>();
+    await page.route("**/api/audits", async (route) => {
+      await held.promise;
+      const value = report(requested, "mobile");
+      value.lab.documentOutcome = { state: "passed", statusCode: 200 };
+      return route.fulfill({ json: value });
+    });
+    const viewportFits = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+    const input = page.getByRole("textbox", { name: "Webpage address" });
+    await expect(input).toBeVisible();
+    expect(await viewportFits()).toBe(true);
+    await input.fill(requested);
+    await page.getByRole("button", { name: "Analyze page" }).click();
+    await expect(page.getByRole("heading", { name: "Analyzing your page" })).toBeVisible();
+    await expect(page.getByText(requested, { exact: true })).toBeVisible();
+    expect(await viewportFits()).toBe(true);
+    held.resolve();
+    await expect(page.getByRole("region", { name: "Document outcome" })).toContainText("HTTP 200");
+    expect(await viewportFits()).toBe(true);
+    await page.getByRole("link", { name: "About the data" }).click();
+    const lighthouse = page.getByRole("link", { name: "About Lighthouse" });
+    const crux = page.getByRole("link", { name: "About the Chrome UX Report" });
+    await expect(lighthouse).toHaveAttribute("href", "https://developer.chrome.com/docs/lighthouse/overview");
+    await expect(crux).toHaveAttribute("href", "https://developer.chrome.com/docs/crux");
+    await expect(lighthouse.locator("svg")).toBeVisible();
+    await expect(crux.locator("svg")).toBeVisible();
+    expect(await viewportFits()).toBe(true);
+    expect(errors).toEqual([]);
+  });
+}
+
+for (const width of [320, 390, 768, 1440]) {
+  test(`Back and Forward restore every report section at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 850 });
+    let audits = 0;
+    const documents: string[] = [];
+    page.on("request", (request) => {
+      if (request.resourceType() === "document") documents.push(request.url());
+    });
+    await page.route("**/api/audits", (route) => {
+      audits++;
+      return route.fulfill({ json: report(firstUrl, "mobile") });
+    });
+    const address = page.getByRole("textbox", { name: "Webpage address" });
+    await address.fill(firstUrl);
+    await page.getByRole("button", { name: "Analyze page" }).click();
+    const reportHeading = page.getByRole("heading", { name: "example.com", level: 1 });
+    await expect(reportHeading).toBeVisible();
+    const reportUrl = page.url();
+    const timeOrigin = await page.evaluate(() => performance.timeOrigin);
+    const sections = [
+      ["Scores", "audit-scores", "Lighthouse lab results"],
+      ["Visitor data", "audit-field", "Chrome visitor data"],
+      ["Lab measurements", "audit-measurements", "Lab measurements"],
+    ] as const;
+    const nav = page.getByRole("navigation", { name: "Audit sections" });
+
+    for (const [link, fragment, title] of sections) {
+      const sectionUrl = `${reportUrl}#${fragment}`;
+      const heading = page.getByRole("heading", { name: title, level: 2 });
+      const section = page.getByRole("region", { name: title, exact: true });
+      await nav.getByRole("link", { name: link, exact: true }).click();
+      await expect(page).toHaveURL(sectionUrl);
+      await expect(heading).toBeInViewport();
+      await expect(section).toBeFocused();
+
+      await page.getByRole("link", { name: "New analysis" }).click();
+      await expect(page).toHaveURL("/");
+      await expect(address).toBeVisible();
+      await expect(reportHeading).toHaveCount(0);
+
+      await page.goBack();
+      await expect(page).toHaveURL(sectionUrl);
+      await expect(reportHeading).toBeVisible();
+      await expect(heading).toBeInViewport();
+      await expect(section).toBeFocused();
+      await expect(address).toHaveCount(0);
+
+      await page.goForward();
+      await expect(page).toHaveURL("/");
+      await expect(address).toBeVisible();
+      await expect(reportHeading).toHaveCount(0);
+
+      await page.goBack();
+      await expect(page).toHaveURL(sectionUrl);
+      await expect(heading).toBeInViewport();
+      await expect(section).toBeFocused();
+      await expect(address).toHaveCount(0);
+    }
+    expect(audits).toBe(1);
+    expect(documents).toEqual([]);
+    expect(await page.evaluate(() => performance.timeOrigin)).toBe(timeOrigin);
+  });
+}
 
 for (const width of [320, 390, 768, 1440]) {
   test(`query analysis warns before submit and cannot reconnect after reload at ${width}px`, async ({ page }) => {
