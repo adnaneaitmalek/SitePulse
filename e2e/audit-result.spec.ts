@@ -177,7 +177,7 @@ test("refresh during a run requires an explicit retry", async ({ page }) => {
   await expect(page.getByText(/analysis was interrupted/i)).toBeVisible();
   expect(calls).toBe(1);
   finish();
-  await page.getByRole("button", { name: "Retry analysis" }).click();
+  await page.getByRole("button", { name: "Reconnect" }).click();
   await expect(page).toHaveURL(/\/report\//);
   expect(calls).toBe(2);
 });
@@ -221,6 +221,78 @@ test("a temporary failure honors Retry-After without issuing a background retry"
   await expect(retry).toBeEnabled();
   expect(calls).toBe(1);
   await retry.click();
+  await expect(page).toHaveURL(/\/report\//);
+  expect(calls).toBe(2);
+});
+
+test("back to start restores the form and submitting it again joins the same tab request", async ({ page }) => {
+  let calls = 0;
+  let finish!: () => void;
+  const held = new Promise<void>((resolve) => { finish = resolve; });
+  await page.route("**/api/audits", async (route) => {
+    calls++;
+    await held;
+    await route.fulfill({ json: report(firstUrl, "desktop") });
+  });
+  const address = page.getByRole("textbox", { name: "Webpage address" });
+  const select = page.getByRole("combobox", { name: "Test device" });
+  await expect(address).toHaveAttribute("inputmode", "url");
+  await expect(address).toHaveAccessibleDescription(/without passwords, access tokens/);
+  await address.fill(firstUrl);
+  await select.selectOption("desktop");
+  await page.getByRole("button", { name: "Analyze page" }).click();
+  await expect.poll(() => calls).toBe(1);
+  const analysisUrl = page.url();
+  await page.getByRole("link", { name: "Back to start" }).click();
+  await expect(address).toBeFocused();
+  await expect(address).toHaveValue(firstUrl);
+  await expect(select).toHaveValue("desktop");
+  await page.getByRole("button", { name: "Analyze page" }).click();
+  await expect(page).toHaveURL(analysisUrl);
+  finish();
+  await expect(page).toHaveURL(/\/report\//);
+  expect(calls).toBe(1);
+});
+
+test("a report with query parameters stays out of session storage and out of visible report context", async ({ page }) => {
+  const address = firstUrl + "?private=do-not-display";
+  await page.getByRole("textbox", { name: "Webpage address" }).fill(address);
+  await page.getByRole("button", { name: "Analyze page" }).click();
+  await expect(page).toHaveURL(/\/report\//);
+  await expect(page.getByText(/query hidden/).first()).toBeVisible();
+  await expect(page.locator("main")).not.toContainText("do-not-display");
+  expect(await page.evaluate(() => Object.keys(sessionStorage).filter((key) => key.startsWith("sitepulse.audit.")))).toEqual([]);
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Report unavailable" })).toBeVisible();
+});
+
+test("a matching server run waits for Retry-After and disables waiting animation under reduced motion", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  let calls = 0;
+  let finish!: () => void;
+  const held = new Promise<void>((resolve) => { finish = resolve; });
+  await page.route("**/api/audits", async (route) => {
+    calls++;
+    if (calls === 1) {
+      await held;
+      await route.fulfill({
+        status: 409, headers: { "retry-after": "1" },
+        json: { error: { code: "AUDIT_PENDING", message: "A matching audit is still running." } },
+      });
+      return;
+    }
+    await route.fulfill({ json: report(firstUrl, "mobile") });
+  });
+  await page.getByRole("textbox", { name: "Webpage address" }).fill(firstUrl);
+  await page.getByRole("button", { name: "Analyze page" }).click();
+  await expect(page.getByRole("heading", { name: "Analyzing your page" })).toBeVisible();
+  await expect(page.locator(".waiting-lens i").first()).toHaveCSS("animation-name", "none");
+  finish();
+  await expect(page.getByRole("button", { name: "Retry shortly" })).toBeDisabled();
+  const reconnect = page.getByRole("button", { name: "Reconnect" });
+  await expect(reconnect).toBeEnabled();
+  expect(calls).toBe(1);
+  await reconnect.click();
   await expect(page).toHaveURL(/\/report\//);
   expect(calls).toBe(2);
 });

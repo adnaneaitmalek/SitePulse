@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { AuditReport, AuditRequest, AuditSnapshot, Device, FieldData } from "./contract.ts";
 import { AuditError } from "./errors.ts";
 import { validatePublicTarget } from "./public-target.ts";
@@ -46,27 +46,45 @@ export function createAuditService({
     fresh: boolean,
     cacheable: boolean,
   ): Promise<AuditResult> {
-    const cached = cacheable && !fresh ? await store.get(cacheKey) : null;
-    if (cached?.requestedUrl === url && cached.device === device) {
+    async function cachedResult(): Promise<AuditResult | null> {
+      const cached = cacheable && !fresh ? await store.get(cacheKey) : null;
+      if (cached?.requestedUrl !== url || cached.device !== device) return null;
       await validateTarget(cached.finalUrl, true);
       return { snapshot: cached, cache: "hit", field: await loadField(cached.finalUrl, device) };
     }
 
-    const retryAfter = await store.consume(`${prefix}:quota:global`, dailyBudget, 86_400);
-    if (retryAfter) throw new AuditError("AUDIT_CAPACITY", retryAfter);
+    const cached = await cachedResult();
+    if (cached) return cached;
 
-    const providerSnapshot = await runProvider(url, device);
-    const finalUrl = await validateTarget(providerSnapshot.finalUrl, true);
-    const snapshot = { ...providerSnapshot, finalUrl };
-    const field = loadField(finalUrl, device);
-    if (cacheable && !new URL(finalUrl).search) {
-      try {
-        await store.put(cacheKey, snapshot);
-      } catch {
-        onCacheWriteFailure();
+    // The lease holds only a random owner token under a URL digest and outlives
+    // the bounded provider run. Existing Redis quotas still apply independently.
+    const lease = `${cacheKey}:pending`;
+    const owner = randomUUID();
+    if (!await store.acquire(lease, owner, 100)) throw new AuditError("AUDIT_PENDING", 10);
+
+    try {
+      const completed = await cachedResult();
+      if (completed) return completed;
+
+      const retryAfter = await store.consume(`${prefix}:quota:global`, dailyBudget, 86_400);
+      if (retryAfter) throw new AuditError("AUDIT_CAPACITY", retryAfter);
+
+      const providerSnapshot = await runProvider(url, device);
+      const finalUrl = await validateTarget(providerSnapshot.finalUrl, true);
+      const snapshot = { ...providerSnapshot, finalUrl };
+      const field = loadField(finalUrl, device);
+      if (cacheable && !new URL(finalUrl).search) {
+        try {
+          await store.put(cacheKey, snapshot);
+        } catch {
+          onCacheWriteFailure();
+        }
       }
+      return { snapshot, cache: "miss", field: await field };
+    } finally {
+      // The lease expires even if the process stops or Redis stops responding.
+      await store.release(lease, owner).catch(() => {});
     }
-    return { snapshot, cache: "miss", field: await field };
   }
 
   return async function audit(input: AuditRequest, clientKey: string, requestId: string): Promise<AuditReport> {

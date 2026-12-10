@@ -109,12 +109,21 @@ test("PageSpeed calls only the official endpoint with four categories and reject
 function memoryStore(): AuditStore {
   const entries = new Map<string, AuditSnapshot>();
   const quotas = new Map<string, number>();
+  const leases = new Map<string, string>();
   return {
     async consume(key, limit) {
       const count = quotas.get(key) ?? 0;
       if (count >= limit) return 20;
       quotas.set(key, count + 1);
       return 0;
+    },
+    async acquire(key, owner) {
+      if (leases.has(key)) return false;
+      leases.set(key, owner);
+      return true;
+    },
+    async release(key, owner) {
+      if (leases.get(key) === owner) leases.delete(key);
     },
     async get(key) { return entries.get(key) ?? null; },
     async put(key, report) { entries.set(key, report); },
@@ -242,4 +251,76 @@ test("the shared cache reads measured reports and discards malformed scores", as
   });
   assert.deepEqual(await store.get("valid"), valid);
   assert.equal(await store.get("malformed"), null);
+});
+
+test("two instances sharing a lease avoid duplicate calls and reconnect to a completed cache entry", async () => {
+  const store = memoryStore();
+  let calls = 0;
+  const running = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  const dependencies = {
+    store,
+    dailyBudget: 1,
+    validateTarget: allowPublic,
+    async runProvider() {
+      calls++;
+      running.resolve();
+      await finish.promise;
+      return normalizePageSpeed(fixture, url, "mobile");
+    },
+  };
+  const instance1 = createAuditService(dependencies);
+  const instance2 = createAuditService(dependencies);
+  const input = { url, device: "mobile" } as const;
+  const original = instance1(input, "A", "original");
+  await running.promise;
+  await assert.rejects(instance2(input, "A", "retry"), (error: unknown) =>
+    error instanceof AuditError && error.code === "AUDIT_PENDING" && error.retryAfter === 10);
+  assert.equal(calls, 1);
+  finish.resolve();
+  const first = await original;
+  const resumed = await instance2(input, "A", "resumed");
+  assert.equal(resumed.cache, "hit");
+  assert.equal(resumed.lab.runAt, first.lab.runAt);
+  assert.equal(calls, 1);
+});
+
+test("normalization separates measured scores from successful, failed, and missing document evidence", () => {
+  const normalize = (audits: Record<string, unknown>) => normalizePageSpeed({
+    lighthouseResult: { ...fixture.lighthouseResult, audits },
+  }, url, "mobile");
+  for (const [audit, expected] of [
+    [{ score: 0, scoreDisplayMode: "binary", displayValue: "404" }, { state: "unsuccessful", statusCode: 404 }],
+    [{ score: 0, scoreDisplayMode: "binary", displayValue: "no status" }, { state: "unsuccessful", statusCode: null }],
+    [{ score: 1, scoreDisplayMode: "binary" }, { state: "passed", statusCode: null }],
+    [{ score: 0, scoreDisplayMode: "error" }, { state: "unverified", statusCode: null }],
+    [undefined, { state: "unverified", statusCode: null }],
+  ] as const) {
+    const result = normalize({ "http-status-code": audit });
+    assert.deepEqual(result.lab.documentOutcome, expected);
+    assert.equal(result.lab.scores.performance, 0.76);
+  }
+});
+
+test("network evidence uses the final top-level document, excluding redirects and subresources", () => {
+  const redirected = "https://example.com/after";
+  const result = normalizePageSpeed({
+    lighthouseResult: {
+      ...fixture.lighthouseResult,
+      mainDocumentUrl: redirected,
+      finalUrl: redirected,
+      finalDisplayedUrl: redirected + "#hash",
+      audits: {
+        "network-requests": { details: { items: [
+          { url, resourceType: "Document", experimentalFromMainFrame: true, statusCode: 301 },
+          { url: redirected, resourceType: "Document", experimentalFromMainFrame: true, statusCode: 200 },
+          { url: redirected, resourceType: "Document", statusCode: 500 },
+          { url: redirected, resourceType: "Image", experimentalFromMainFrame: true, statusCode: 404 },
+        ] } },
+      },
+    },
+  }, url, "mobile");
+  assert.deepEqual(result.lab.documentOutcome, { state: "passed", statusCode: 200 });
+  assert.equal(result.requestedUrl, url);
+  assert.equal(result.finalUrl, redirected + "#hash");
 });
