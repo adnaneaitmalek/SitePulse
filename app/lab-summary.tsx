@@ -1,4 +1,6 @@
+import type { CSSProperties } from "react";
 import { categories, categoryLabels, type AuditSnapshot } from "./lib/audits/contract";
+import { readDocumentOutcome } from "./lib/audits/document-outcome";
 
 const scoreRatings = { good: "Good", fair: "Needs improvement", poor: "Poor" };
 
@@ -15,27 +17,32 @@ function scoreBand(score: number) {
 }
 
 export function LabSummary({ lab }: { lab: AuditSnapshot["lab"] }) {
+  const failed = readDocumentOutcome(lab).state === "unsuccessful";
   return (
-    <section id="audit-scores" className="audit-section" aria-labelledby="lab-title" tabIndex={-1}>
+    <section id="audit-scores" className="audit-panel" aria-labelledby="lab-title" tabIndex={-1}>
       <div className="audit-section-heading">
+        <p className="audit-label">Controlled test</p>
         <h2 id="lab-title">Lighthouse lab results</h2>
-        <p>One controlled test · Lighthouse {lab.lighthouseVersion}</p>
+        <p>Lighthouse {lab.lighthouseVersion}{failed ? " · Scores for the returned document" : ""}</p>
       </div>
       <dl className="audit-scoreboard">
         {categories.map((category) => {
           const value = lab.scores[category];
           const score = value === null ? null : Math.round(value * 100);
           const band = score === null ? null : scoreBand(score);
+          const hero = category === "performance";
           return (
-            <div className="audit-score-cell" key={category}>
+            <div className={hero ? "audit-score-feature" : "audit-score-cell"} key={category}>
               <dt>{categoryLabels[category]}</dt>
               <dd>
                 {score === null || band === null ? (
                   <span className="audit-missing">Unavailable</span>
                 ) : (
                   <>
-                    <div className="audit-score"><strong>{score}</strong><small>{" / 100"}</small></div>
+                    <span className="audit-score"><strong>{score}</strong><small>{" / 100"}</small></span>
                     <span className={`audit-rating audit-rating--${band}`}>{scoreRatings[band]}</span>
+                    <span aria-hidden="true" className={`score-visual score-visual--${band}`}
+                      style={{ "--score-position": `${score}%` } as CSSProperties} />
                   </>
                 )}
               </dd>
@@ -53,8 +60,9 @@ export function LabSummary({ lab }: { lab: AuditSnapshot["lab"] }) {
 
 export function LabMeasurements({ metrics }: { metrics: AuditSnapshot["lab"]["metrics"] }) {
   return (
-    <section id="audit-measurements" className="audit-section" aria-labelledby="measurement-title" tabIndex={-1}>
+    <section id="audit-measurements" className="audit-panel audit-evidence" aria-labelledby="measurement-title" tabIndex={-1}>
       <div className="audit-section-heading">
+        <p className="audit-label">Controlled test evidence</p>
         <h2 id="measurement-title">Lab measurements</h2>
         <p>Open a measurement to see what it means.</p>
       </div>

@@ -44,7 +44,7 @@ function FieldDetails({ field }: { field: Extract<FieldData, { status: "availabl
         </div>
       </div>
       <div className="audit-vitals-heading">
-        <p className="audit-assessment">{assessments[field.assessment]}</p>
+        <p className="audit-assessment">{field.scope === "origin" && "Whole-site assessment. "}{assessments[field.assessment]}</p>
         <p>For each metric, about 75% of measured experiences were at or below the value shown.</p>
       </div>
       <dl className="audit-field-list">
@@ -83,8 +83,9 @@ function FieldDetails({ field }: { field: Extract<FieldData, { status: "availabl
 
 export function FieldSummary({ field }: { field: FieldData }) {
   return (
-    <section id="audit-field" className="audit-section" aria-labelledby="field-title" tabIndex={-1}>
+    <section id="audit-field" className="audit-panel" aria-labelledby="field-title" tabIndex={-1}>
       <div className="audit-section-heading">
+        <p className="audit-label">Real-world visits</p>
         <h2 id="field-title">Chrome visitor data</h2>
         <p>Real visits measured by the Chrome UX Report</p>
       </div>

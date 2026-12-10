@@ -1,91 +1,64 @@
 import { useSyncExternalStore } from "react";
+import { createJourneyStorage, type Journey } from "./audit-journey-storage";
 import type { AuditFailure, AuditReport, Device } from "./audits/contract";
 
-type Input = { url: string; device: Device; createdAt: number };
-type Journey = Input & (
-  | { status: "queued" | "running" }
-  | { status: "complete"; report: AuditReport }
-  | { status: "failed"; message: string; retryAt: number }
-);
-
-const prefix = "sitepulse.audit.";
-const retention = 24 * 60 * 60 * 1000;
+const storage = createJourneyStorage(() => sessionStorage);
 const active = new Set<string>();
-const memory = new Map<string, string>();
 const changes = new EventTarget();
-const interrupted = "The analysis was interrupted. Retry when you’re ready.";
+const interrupted = "The analysis was interrupted. Reconnect to check whether it can be recovered.";
+let listening = false;
+let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+
+function sweep() {
+  clearTimeout(expiryTimer);
+  const expires = storage.sweep();
+  if (expires !== null) expiryTimer = setTimeout(sweep, Math.max(1, expires - Date.now()));
+  changes.dispatchEvent(new Event("change"));
+}
 
 function subscribe(notify: () => void) {
+  if (!listening) {
+    listening = true;
+    window.addEventListener("pageshow", sweep);
+    window.addEventListener("pagehide", sweep);
+    document.addEventListener("visibilitychange", sweep);
+    sweep();
+  }
   changes.addEventListener("change", notify);
   return () => changes.removeEventListener("change", notify);
 }
 
-function snapshot(id: string) {
-  if (!/^[\da-f-]{36}$/i.test(id)) return null;
-  try {
-    return memory.get(id) ?? sessionStorage.getItem(prefix + id);
-  } catch {
-    return memory.get(id) ?? null;
-  }
-}
-
-function parse(raw: string | null): Journey | null {
-  if (!raw) return null;
-  try {
-    const item = JSON.parse(raw) as Journey;
-    return Date.now() - item.createdAt < retention ? item : null;
-  } catch {
-    return null;
-  }
-}
-
-function read(id: string) {
-  return parse(snapshot(id));
-}
-
 export function useJourney(id: string) {
-  const raw = useSyncExternalStore(subscribe, () => snapshot(id), () => undefined);
-  if (raw === undefined) return undefined;
-  const journey = parse(raw);
-  if (journey?.status === "running" && !active.has(id)) {
-    return { ...journey, status: "failed", message: interrupted, retryAt: 0 } satisfies Journey;
+  const raw = useSyncExternalStore(subscribe, () => storage.entry(id)?.raw ?? null, () => undefined);
+  if (raw === null || raw === undefined) return raw;
+  const journey = JSON.parse(raw) as Journey;
+  if (journey.status === "running" && !active.has(id)) {
+    return { ...journey, status: "failed", message: interrupted, retryAt: 0, resume: true } satisfies Journey;
   }
   return journey;
 }
 
-function save(id: string, journey: Journey, requireStorage = false) {
-  const value = JSON.stringify(journey);
-  try {
-    sessionStorage.setItem(prefix + id, value);
-    memory.delete(id);
-  } catch (error) {
-    if (requireStorage) throw error;
-    memory.set(id, value);
-  }
-  changes.dispatchEvent(new Event("change"));
+function save(id: string, journey: Journey) {
+  storage.write(id, journey);
+  sweep();
 }
 
 export function createJourney(url: string, device: Device) {
-  const entries = Object.keys(sessionStorage).filter((key) => key.startsWith(prefix)).map((key) => ({
-    id: key.slice(prefix.length),
-    item: parse(sessionStorage.getItem(key)),
-  })).sort((a, b) => (b.item?.createdAt ?? 0) - (a.item?.createdAt ?? 0));
+  const entries = storage.entries().sort((a, b) => b.item.createdAt - a.item.createdAt);
+  const existing = entries.find(({ item }) => item.url === url && item.device === device &&
+    (item.status === "queued" || item.status === "running" ||
+      (item.status === "failed" && (item.resume || item.retryAt > Date.now()))));
+  if (existing) return existing.id;
 
-  entries.forEach(({ id, item }, index) => {
-    if ((!item || index >= 4) && !active.has(id)) {
-      sessionStorage.removeItem(prefix + id);
-      memory.delete(id);
-    }
-  });
-
+  entries.filter(({ id }) => !active.has(id)).slice(4).forEach(({ id }) => storage.remove(id));
   const id = crypto.randomUUID();
-  save(id, { url, device, createdAt: Date.now(), status: "queued" }, true);
+  save(id, { url, device, createdAt: Date.now(), status: "queued" });
   return id;
 }
 
-// Only the submitting tab runs the POST. Route changes leave the request intact.
+// Client-side navigation leaves the request intact. Reload recovery is explicit.
 export async function runJourney(id: string, retry = false) {
-  const previous = read(id);
+  const previous = storage.entry(id)?.item;
   if (!previous || active.has(id) || previous.status === "complete") return;
   if (retry) {
     if (previous.status === "queued" || (previous.status === "failed" && previous.retryAt > Date.now())) return;
@@ -94,11 +67,10 @@ export async function runJourney(id: string, retry = false) {
   const { url, device, createdAt } = previous;
   const input = { url, device, createdAt };
   active.add(id);
+  save(id, { ...input, status: "running", startedAt: Date.now() });
 
   let result: Journey;
   try {
-    // Persist intent before sending a request that could consume provider quota.
-    save(id, { ...input, status: "running" }, true);
     const response = await fetch("/api/audits", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -118,13 +90,15 @@ export async function runJourney(id: string, retry = false) {
         ...input,
         status: "failed",
         message: error?.message ?? interrupted,
-        retryAt: Number.isFinite(wait) && wait > 0 ? Date.now() + wait * 1000 : 0,
+        retryAt: Number.isSafeInteger(wait) && wait > 0 ? Date.now() + wait * 1000 : 0,
+        resume: error?.code === "AUDIT_PENDING",
       };
     }
   } catch {
-    result = { ...input, status: "failed", message: interrupted, retryAt: 0 };
+    result = { ...input, status: "failed", message: interrupted, retryAt: 0, resume: true };
   }
 
   active.delete(id);
-  save(id, result);
+  if (storage.entry(id)) save(id, result);
+  else sweep();
 }

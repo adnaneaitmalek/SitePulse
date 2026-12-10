@@ -180,7 +180,7 @@ test("refresh during a run requires an explicit retry", async ({ page }) => {
   await expect(page.getByText(/analysis was interrupted/i)).toBeVisible();
   expect(calls).toBe(1);
   finish();
-  await page.getByRole("button", { name: "Retry analysis" }).click();
+  await page.getByRole("button", { name: "Reconnect" }).click();
   await expect(page).toHaveURL(/\/report\//);
   expect(calls).toBe(2);
 });
@@ -271,3 +271,158 @@ test("a partial report distinguishes missing scores, measured zero and absent fi
   await expect(page.getByRole("region", { name: "Lab measurements" })).toContainText("didn’t return individual measurements");
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 });
+
+test("back to start restores the form and submitting it again joins the same tab request", async ({ page }) => {
+  let calls = 0;
+  let finish!: () => void;
+  const held = new Promise<void>((resolve) => { finish = resolve; });
+  await page.route("**/api/audits", async (route) => {
+    calls++;
+    await held;
+    await route.fulfill({ json: report(firstUrl, "desktop") });
+  });
+  const address = page.getByRole("textbox", { name: "Webpage address" });
+  const select = page.getByRole("combobox", { name: "Test device" });
+  await expect(address).toHaveAttribute("inputmode", "url");
+  await expect(address).toHaveAccessibleDescription(/without passwords, access tokens/);
+  await address.fill(firstUrl);
+  await select.selectOption("desktop");
+  await page.getByRole("button", { name: "Analyze page" }).click();
+  await expect.poll(() => calls).toBe(1);
+  const analysisUrl = page.url();
+  await page.getByRole("link", { name: "Back to start" }).click();
+  await expect(address).toBeFocused();
+  await expect(address).toHaveValue(firstUrl);
+  await expect(select).toHaveValue("desktop");
+  await page.getByRole("button", { name: "Analyze page" }).click();
+  await expect(page).toHaveURL(analysisUrl);
+  finish();
+  await expect(page).toHaveURL(/\/report\//);
+  expect(calls).toBe(1);
+});
+
+test("a report with query parameters stays out of session storage and out of visible report context", async ({ page }) => {
+  const address = firstUrl + "?private=do-not-display";
+  await page.getByRole("textbox", { name: "Webpage address" }).fill(address);
+  await page.getByRole("button", { name: "Analyze page" }).click();
+  await expect(page).toHaveURL(/\/report\//);
+  await expect(page.getByText(/query hidden/).first()).toBeVisible();
+  await expect(page.locator("main")).not.toContainText("do-not-display");
+  expect(await page.evaluate(() => Object.keys(sessionStorage).filter((key) => key.startsWith("sitepulse.audit.")))).toEqual([]);
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Report unavailable" })).toBeVisible();
+});
+
+test("a matching server run waits for Retry-After and disables waiting animation under reduced motion", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  let calls = 0;
+  let finish!: () => void;
+  const held = new Promise<void>((resolve) => { finish = resolve; });
+  await page.route("**/api/audits", async (route) => {
+    calls++;
+    if (calls === 1) {
+      await held;
+      await route.fulfill({
+        status: 409, headers: { "retry-after": "1" },
+        json: { error: { code: "AUDIT_PENDING", message: "A matching audit is still running." } },
+      });
+      return;
+    }
+    await route.fulfill({ json: report(firstUrl, "mobile") });
+  });
+  await page.getByRole("textbox", { name: "Webpage address" }).fill(firstUrl);
+  await page.getByRole("button", { name: "Analyze page" }).click();
+  await expect(page.getByRole("heading", { name: "Analyzing your page" })).toBeVisible();
+  await expect(page.locator(".waiting-lens i").first()).toHaveCSS("animation-name", "none");
+  finish();
+  await expect(page.getByRole("button", { name: "Retry shortly" })).toBeDisabled();
+  const reconnect = page.getByRole("button", { name: "Reconnect" });
+  await expect(reconnect).toBeEnabled();
+  expect(calls).toBe(1);
+  await reconnect.click();
+  await expect(page).toHaveURL(/\/report\//);
+  expect(calls).toBe(2);
+});
+
+test("a cached failure identifies the error document above the original scores and scopes site-wide CrUX", async ({ page }) => {
+  const requested = "https://example.com/old-path";
+  const finalUrl = "https://example.com/error-page";
+  await page.route("**/api/audits", (route) => {
+    const value = report(requested, "mobile");
+    value.finalUrl = finalUrl;
+    value.cache = "hit";
+    value.lab.scores.performance = 1;
+    value.lab.findings = [{
+      id: "http-status-code", category: "seo", title: "Unsuccessful HTTP status code",
+      score: 0, evidence: { displayValue: "404", estimatedSavingsMs: null },
+    }];
+    return route.fulfill({ json: value });
+  });
+  await page.getByRole("textbox", { name: "Webpage address" }).fill(requested);
+  await page.getByRole("button", { name: "Analyze page" }).click();
+  const outcome = page.getByRole("region", { name: "Document outcome" });
+  const scores = page.getByRole("region", { name: "Lighthouse lab results" });
+  await expect(outcome).toContainText("Tested document returned HTTP 404");
+  await expect(outcome).toContainText("may measure an error page");
+  await expect(page.getByText(finalUrl, { exact: true })).toBeVisible();
+  await expect(page.getByText(requested, { exact: true })).toBeVisible();
+  await expect(page.getByText("Cached result", { exact: true })).toBeVisible();
+  await expect(scores.getByText("100 / 100", { exact: true })).toBeVisible();
+  expect(await outcome.evaluate((node) =>
+    Boolean(node.compareDocumentPosition(document.querySelector("#audit-scores")!) & Node.DOCUMENT_POSITION_FOLLOWING),
+  )).toBe(true);
+  await expect(page.getByRole("region", { name: "Chrome visitor data" })).toContainText("Whole-site assessment");
+});
+
+test("an unsuccessful response without the exact provider code only displays the supported outcome", async ({ page }) => {
+  await page.route("**/api/audits", (route) => {
+    const value = report(firstUrl, "mobile");
+    value.lab.documentOutcome = { state: "unsuccessful", statusCode: null };
+    return route.fulfill({ json: value });
+  });
+  await page.getByRole("textbox", { name: "Webpage address" }).fill(firstUrl);
+  await page.getByRole("button", { name: "Analyze page" }).click();
+  const outcome = page.getByRole("region", { name: "Document outcome" });
+  await expect(outcome).toContainText("unsuccessful HTTP response");
+  await expect(outcome).not.toContainText(/HTTP \d{3}/);
+});
+
+for (const width of [320, 390, 768, 1440]) {
+  test(`landing, waiting and report fit at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 850 });
+    const requested = firstUrl + "long-address-".repeat(12);
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    page.on("console", (message) => {
+      if (message.type() === "error" || message.type() === "warning") errors.push(message.text());
+    });
+    const held = Promise.withResolvers<void>();
+    await page.route("**/api/audits", async (route) => {
+      await held.promise;
+      const value = report(requested, "mobile");
+      value.lab.documentOutcome = { state: "passed", statusCode: 200 };
+      return route.fulfill({ json: value });
+    });
+    const viewportFits = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+    const input = page.getByRole("textbox", { name: "Webpage address" });
+    await expect(input).toBeVisible();
+    expect(await viewportFits()).toBe(true);
+    await input.fill(requested);
+    await page.getByRole("button", { name: "Analyze page" }).click();
+    await expect(page.getByRole("heading", { name: "Analyzing your page" })).toBeVisible();
+    await expect(page.getByText(requested, { exact: true })).toBeVisible();
+    expect(await viewportFits()).toBe(true);
+    held.resolve();
+    await expect(page.getByRole("region", { name: "Document outcome" })).toContainText("HTTP 200");
+    expect(await viewportFits()).toBe(true);
+    await page.getByRole("link", { name: "About the data" }).click();
+    const lighthouse = page.getByRole("link", { name: "About Lighthouse" });
+    const crux = page.getByRole("link", { name: "About the Chrome UX Report" });
+    await expect(lighthouse).toHaveAttribute("href", "https://developer.chrome.com/docs/lighthouse/overview");
+    await expect(crux).toHaveAttribute("href", "https://developer.chrome.com/docs/crux");
+    await expect(lighthouse.locator("svg")).toBeVisible();
+    await expect(crux.locator("svg")).toBeVisible();
+    expect(await viewportFits()).toBe(true);
+    expect(errors).toEqual([]);
+  });
+}

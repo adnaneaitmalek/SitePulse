@@ -5,7 +5,9 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { AuditReportView } from "./audit-report";
 import { runJourney, useJourney } from "./lib/audit-journey";
+import { displayPageAddress } from "./lib/page-address";
 import { SiteHeader } from "./site-header";
+import { Icon } from "./ui-icon";
 
 export function AuditJourneyView({ id, mode }: { id: string; mode: "analyzing" | "report" }) {
   const journey = useJourney(id);
@@ -32,52 +34,82 @@ export function AuditJourneyView({ id, mode }: { id: string; mode: "analyzing" |
   const missing = journey === null;
   const pending = mode === "analyzing" && (status === "queued" || status === "running");
   const failure = mode === "analyzing" && journey?.status === "failed" ? journey : null;
+  const title = failure?.resume ? "Reconnect to your analysis" : failure ? "Analysis couldn’t finish"
+    : missing || (mode === "report" && journey) ? "Report unavailable"
+    : pending ? "Analyzing your page" : "Opening report";
+  const editHref = `/?edit=${id}`;
+
   return (
     <>
       <SiteHeader />
-      <main id="main" tabIndex={-1} className="frame">
-        <section className="analysis" aria-labelledby="analysis-title">
-          <h1 id="analysis-title">{failure ? "Analysis couldn’t finish" : missing || (mode === "report" && journey)
-            ? "Report unavailable" : pending ? "Analyzing your page" : "Opening report"}</h1>
-          {journey && <p className="analysis-target">
-            <span>{journey.device === "mobile" ? "Mobile" : "Desktop"} test</span>
-            <span className="checked-url">{journey.url}</span>
-          </p>}
-          {pending && <div className="analysis-progress" aria-hidden="true"><span /></div>}
-          {pending ? <WaitingMessage /> : <p className="analysis-message" role="status">
-            {failure?.message ?? (missing ? "Analysis reports are available in the browser tab where they were run."
-              : mode === "report" && journey ? "This analysis hasn’t produced a report yet." : "Checking this tab for your report…")}
-          </p>}
-          {failure && (
-            <div className="recovery">
-              <RetryButton key={failure.retryAt} retryAt={failure.retryAt} id={id} />
-              <Link className="back-link" href={`/?edit=${id}`}>Edit address</Link>
-            </div>
-          )}
-          {missing && <Link className="back-link" href="/">Start a new analysis</Link>}
-          {mode === "report" && journey && <Link className="back-link" href={`/analyzing/${id}`}>Open analysis</Link>}
-          {pending && <Link className="back-link" href="/">Back to start</Link>}
+      <main id="main" tabIndex={-1} className="frame analysis-frame">
+        <section className={`analysis${pending ? " analysis--pending" : ""}`} aria-labelledby="analysis-title">
+          <div className="analysis-content">
+            <h1 id="analysis-title">{title}</h1>
+            {journey && (
+              <div className="analysis-target">
+                <span><Icon name={journey.device} />{journey.device === "mobile" ? "Mobile" : "Desktop"} test</span>
+                <p className="checked-url">{displayPageAddress(journey.url)}</p>
+              </div>
+            )}
+            {pending ? (
+              <p className="analysis-message">Keep this tab open to receive the report. Going back in SitePulse keeps the request running.</p>
+            ) : (
+              <p className="analysis-message" role="status">
+                {failure?.message ?? (missing
+                  ? "Reports are available in the tab where they ran. Reports with query parameters are lost on reload."
+                  : mode === "report" && journey ? "This analysis hasn’t produced a report yet." : "Checking this tab for your report…")}
+              </p>
+            )}
+            {failure && (
+              <div className="recovery">
+                <RetryButton key={failure.retryAt} retryAt={failure.retryAt} resume={failure.resume} id={id} />
+                <Link className="back-link" href={editHref}>Edit address</Link>
+              </div>
+            )}
+            {missing && <Link className="back-link" href="/">Start a new analysis</Link>}
+            {mode === "report" && journey && <Link className="back-link" href={`/analyzing/${id}`}>Open analysis</Link>}
+            {pending && <Link className="back-link" href={editHref}><Icon name="back" /> Back to start</Link>}
+          </div>
+          {pending && <WaitingPanel startedAt={journey?.status === "running" ? journey.startedAt : undefined} />}
         </section>
       </main>
     </>
   );
 }
 
-function WaitingMessage() {
-  const [slow, setSlow] = useState(false);
+function WaitingPanel({ startedAt }: { startedAt?: number }) {
+  const [now, setNow] = useState(Date.now);
   useEffect(() => {
-    const timer = window.setTimeout(() => setSlow(true), 20_000);
-    return () => window.clearTimeout(timer);
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
   }, []);
+  const seconds = startedAt === undefined ? 0 : Math.max(0, Math.floor((now - startedAt) / 1000));
+  const elapsed = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+
   return (
-    <p className="analysis-message" role="status">
-      {slow ? "Still waiting for the audit. You can leave and return using browser history."
-        : "Waiting for the Lighthouse audit and any available Chrome visitor data."}
-    </p>
+    <div className="waiting-panel">
+      <div className="waiting-visual" aria-hidden="true">
+        <div className="waiting-lens"><i /><i /><i /><i /></div>
+      </div>
+      <div className="waiting-caption">
+        <div>
+          <p className="waiting-state">{startedAt === undefined ? "Starting test" : "Waiting for providers"}</p>
+          <p className="waiting-message" role="status">
+            {seconds >= 20 ? "Still waiting for the providers to respond."
+              : "Waiting for the Lighthouse audit and any available Chrome visitor data."}
+          </p>
+        </div>
+        <div className="waiting-elapsed">
+          <span>Elapsed</span>
+          <time dateTime={`PT${seconds}S`}>{elapsed}</time>
+        </div>
+      </div>
+    </div>
   );
 }
 
-function RetryButton({ retryAt, id }: { retryAt: number; id: string }) {
+function RetryButton({ retryAt, resume, id }: { retryAt: number; resume?: boolean; id: string }) {
   const [waiting, setWaiting] = useState(() => retryAt > Date.now());
   useEffect(() => {
     const timer = window.setTimeout(() => setWaiting(false), Math.max(0, retryAt - Date.now()));
@@ -85,7 +117,7 @@ function RetryButton({ retryAt, id }: { retryAt: number; id: string }) {
   }, [retryAt]);
   return (
     <button className="action" type="button" disabled={waiting} onClick={() => void runJourney(id, true)}>
-      {waiting ? "Retry shortly" : "Retry analysis"}
+      {waiting ? "Retry shortly" : resume ? "Reconnect" : "Retry analysis"} <Icon name="forward" />
     </button>
   );
 }

@@ -28,6 +28,10 @@ export type Finding = {
   };
 };
 
+export type DocumentOutcome =
+  | { state: "passed" | "unsuccessful"; statusCode: number | null }
+  | { state: "unverified"; statusCode: null };
+
 export type AuditSnapshot = {
   requestedUrl: string;
   finalUrl: string;
@@ -37,6 +41,7 @@ export type AuditSnapshot = {
     lighthouseVersion: string;
     runAt: string;
     throttlingMethod: string | null;
+    documentOutcome?: DocumentOutcome;
     scores: Record<Category, number | null>;
     metrics: Metric[];
     findings: Finding[];
