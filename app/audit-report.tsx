@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import type { AuditReport } from "./lib/audits/contract";
 import { displayPageAddress } from "./lib/page-address";
 import { DocumentNotice } from "./document-notice";
+import { ReportReloadNotice } from "./query-reload-notice";
 import { FieldSummary } from "./field-summary";
 import { LabMeasurements, LabSummary } from "./lab-summary";
 import "./audit-report.css";
@@ -26,6 +27,7 @@ export function AuditReportView({ report }: { report: AuditReport }) {
           {report.requestedUrl !== report.finalUrl && (
             <p className="audit-redirect">Requested <span className="checked-url">{displayPageAddress(report.requestedUrl)}</span></p>
           )}
+          <ReportReloadNotice report={report} />
         </div>
         <dl className="audit-meta">
           <div><dt>Device</dt><dd>{report.device === "mobile" ? "Mobile" : "Desktop"}</dd></div>
