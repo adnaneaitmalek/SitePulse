@@ -426,3 +426,63 @@ for (const width of [320, 390, 768, 1440]) {
     expect(errors).toEqual([]);
   });
 }
+
+for (const width of [320, 390, 768, 1440]) {
+  test(`Back and Forward restore every report section at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 850 });
+    let audits = 0;
+    const documents: string[] = [];
+    page.on("request", (request) => {
+      if (request.resourceType() === "document") documents.push(request.url());
+    });
+    await page.route("**/api/audits", (route) => {
+      audits++;
+      return route.fulfill({ json: report(firstUrl, "mobile") });
+    });
+    const address = page.getByRole("textbox", { name: "Webpage address" });
+    await address.fill(firstUrl);
+    await page.getByRole("button", { name: "Analyze page" }).click();
+    const reportHeading = page.getByRole("heading", { name: "example.com", level: 1 });
+    await expect(reportHeading).toBeVisible();
+    const reportUrl = page.url();
+    const timeOrigin = await page.evaluate(() => performance.timeOrigin);
+    const sections = [
+      ["Scores", "audit-scores", "Lighthouse lab results"],
+      ["Visitor data", "audit-field", "Chrome visitor data"],
+      ["Lab measurements", "audit-measurements", "Lab measurements"],
+    ] as const;
+    const nav = page.getByRole("navigation", { name: "Audit sections" });
+
+    for (const [link, fragment, title] of sections) {
+      const sectionUrl = `${reportUrl}#${fragment}`;
+      const heading = page.getByRole("heading", { name: title, level: 2 });
+      await nav.getByRole("link", { name: link, exact: true }).click();
+      await expect(page).toHaveURL(sectionUrl);
+      await expect(heading).toBeInViewport();
+
+      await page.getByRole("link", { name: "New analysis" }).click();
+      await expect(page).toHaveURL("/");
+      await expect(address).toBeVisible();
+      await expect(reportHeading).toHaveCount(0);
+
+      await page.goBack();
+      await expect(page).toHaveURL(sectionUrl);
+      await expect(reportHeading).toBeVisible();
+      await expect(heading).toBeInViewport();
+      await expect(address).toHaveCount(0);
+
+      await page.goForward();
+      await expect(page).toHaveURL("/");
+      await expect(address).toBeVisible();
+      await expect(reportHeading).toHaveCount(0);
+
+      await page.goBack();
+      await expect(page).toHaveURL(sectionUrl);
+      await expect(heading).toBeInViewport();
+      await expect(address).toHaveCount(0);
+    }
+    expect(audits).toBe(1);
+    expect(documents).toEqual([]);
+    expect(await page.evaluate(() => performance.timeOrigin)).toBe(timeOrigin);
+  });
+}

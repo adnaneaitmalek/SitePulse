@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { useEffect } from "react";
 import type { AuditReport } from "./lib/audits/contract";
 import { displayPageAddress } from "./lib/page-address";
 import { DocumentNotice } from "./document-notice";
@@ -33,11 +34,7 @@ export function AuditReportView({ report }: { report: AuditReport }) {
         </dl>
       </header>
       <DocumentNotice lab={report.lab} />
-      <nav className="audit-nav" aria-label="Audit sections">
-        <a href="#audit-scores">Scores</a>
-        <a href="#audit-field">Visitor data</a>
-        <a href="#audit-measurements">Lab measurements</a>
-      </nav>
+      <ReportSections />
       <div className="audit-overview">
         <LabSummary lab={report.lab} />
         <FieldSummary field={report.field} />
@@ -47,5 +44,47 @@ export function AuditReportView({ report }: { report: AuditReport }) {
         <Link href="/methodology">About the data</Link>
       </footer>
     </article>
+  );
+}
+
+const reportSections = [
+  { fragment: "#audit-scores", label: "Scores" },
+  { fragment: "#audit-field", label: "Visitor data" },
+  { fragment: "#audit-measurements", label: "Lab measurements" },
+] as const;
+
+function revealSection(fragment: string) {
+  if (!reportSections.some((section) => section.fragment === fragment)) return;
+  const target = document.getElementById(fragment.slice(1));
+  target?.scrollIntoView();
+  target?.focus({ preventScroll: true });
+}
+
+function ReportSections() {
+  useEffect(() => {
+    let frame = 0;
+    function restoreSection() {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => revealSection(window.location.hash));
+    }
+    restoreSection();
+    window.addEventListener("popstate", restoreSection);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("popstate", restoreSection);
+    };
+  }, []);
+
+  return (
+    <nav className="audit-nav" aria-label="Audit sections">
+      {reportSections.map(({ fragment, label }) => (
+        <Link key={fragment} href={fragment} prefetch={false} onNavigate={(event) => {
+          event.preventDefault();
+          // Next's History API integration keeps the current report route state on this entry.
+          if (window.location.hash !== fragment) window.history.pushState(null, "", fragment);
+          revealSection(fragment);
+        }}>{label}</Link>
+      ))}
+    </nav>
   );
 }
