@@ -1,4 +1,5 @@
 import type { AuditReport, Device } from "./audits/contract.ts";
+import { hasPageQuery } from "./page-address.ts";
 
 type Input = { url: string; device: Device; createdAt: number };
 export type Journey = Input & (
@@ -14,8 +15,7 @@ const privateRetention = 15 * 60 * 1000;
 const idPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
 function memoryOnly(item: Journey) {
-  return Boolean(URL.parse(item.url)?.search ||
-    (item.status === "complete" && URL.parse(item.report.finalUrl)?.search));
+  return hasPageQuery(item.url) || (item.status === "complete" && hasPageQuery(item.report.finalUrl));
 }
 
 export function createJourneyStorage(getStorage: () => Storage, now = Date.now) {

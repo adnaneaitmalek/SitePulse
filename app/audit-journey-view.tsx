@@ -7,7 +7,8 @@ import { DocumentNotice } from "./document-notice";
 import { FieldSummary } from "./field-summary";
 import { LabSummary } from "./lab-summary";
 import { runJourney, useJourney } from "./lib/audit-journey";
-import { displayPageAddress } from "./lib/page-address";
+import { displayPageAddress, hasPageQuery } from "./lib/page-address";
+import { queryAnalysisReloadWarning, ReportReloadNotice } from "./query-reload-notice";
 import { SiteHeader } from "./site-header";
 import { Icon } from "./ui-icon";
 
@@ -30,6 +31,7 @@ export function AuditJourneyView({ id, mode }: { id: string; mode: "analyzing" |
           <header className="workspace-intro">
             <h1>Page report</h1>
             <p className="checked-url">{displayPageAddress(report.finalUrl)}</p>
+            <ReportReloadNotice report={report} />
           </header>
           <DocumentNotice lab={report.lab} />
           <div className="audit-summary">
@@ -42,6 +44,7 @@ export function AuditJourneyView({ id, mode }: { id: string; mode: "analyzing" |
   }
 
   const missing = journey === null;
+  const hasQuery = Boolean(journey && hasPageQuery(journey.url));
   const pending = mode === "analyzing" && (status === "queued" || status === "running");
   const failure = mode === "analyzing" && journey?.status === "failed" ? journey : null;
   const title = failure?.resume ? "Reconnect to your analysis" : failure ? "Analysis couldn’t finish"
@@ -63,7 +66,10 @@ export function AuditJourneyView({ id, mode }: { id: string; mode: "analyzing" |
               </div>
             )}
             {pending ? (
-              <p className="analysis-message">Keep this tab open to receive the report. Going back in SitePulse keeps the request running.</p>
+              <p className="analysis-message">
+                {hasQuery ? queryAnalysisReloadWarning : "Keep this tab open to receive the report."}{" "}
+                Going back in SitePulse keeps the request running.
+              </p>
             ) : (
               <p className="analysis-message" role="status">
                 {failure?.message ?? (missing
@@ -71,6 +77,7 @@ export function AuditJourneyView({ id, mode }: { id: string; mode: "analyzing" |
                   : mode === "report" && journey ? "This analysis hasn’t produced a report yet." : "Checking this tab for your report…")}
               </p>
             )}
+            {failure && hasQuery && <p className="form-help">{queryAnalysisReloadWarning}</p>}
             {failure && (
               <div className="recovery">
                 <RetryButton key={failure.retryAt} retryAt={failure.retryAt} resume={failure.resume} id={id} />

@@ -296,3 +296,88 @@ test("a matching server run waits for Retry-After and disables waiting animation
   await expect(page).toHaveURL(/\/report\//);
   expect(calls).toBe(2);
 });
+
+for (const width of [320, 390, 768, 1440]) {
+  test(`query analysis warns before submit and cannot reconnect after reload at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 850 });
+    const query = "sitepulse-private-value";
+    const target = firstUrl + "?key=" + query;
+    const requested = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let calls = 0;
+    await page.route("**/api/audits", async (route) => {
+      calls++;
+      expect(route.request().postDataJSON().url).toBe(target);
+      expect(new URL(route.request().url()).search).toBe("");
+      requested.resolve();
+      await release.promise;
+      await route.abort().catch(() => {});
+    });
+    const address = page.getByRole("textbox", { name: "Webpage address" });
+    const submit = page.getByRole("button", { name: "Analyze page" });
+    const warning = "This address has query parameters. Reloading discards the analysis and its report.";
+
+    await address.fill("example.com?key=" + query);
+    await expect(address).toHaveAccessibleDescription(new RegExp(warning.replaceAll(".", "\\.")));
+    await expect(page.getByText(warning, { exact: true })).toBeVisible();
+    await address.fill(firstUrl + "#?key=" + query);
+    await expect(page.getByText(warning, { exact: true })).toHaveCount(0);
+    await address.fill(target);
+    await submit.click();
+    await requested.promise;
+    const analyzingUrl = page.url();
+    expect(new URL(analyzingUrl).search).toBe("");
+    await expect(page.getByRole("heading", { name: "Analyzing your page" })).toBeVisible();
+    await expect(page.getByText(warning)).toBeVisible();
+    await expect(page.locator("main")).not.toContainText(query);
+
+    await page.getByRole("link", { name: "Back to start" }).click();
+    await expect(address).toHaveValue(target);
+    await expect(page.getByText(warning, { exact: true })).toBeVisible();
+    expect(page.url()).not.toContain(query);
+    await page.goBack();
+    await expect(page).toHaveURL(analyzingUrl);
+    await expect(page.getByText(warning)).toBeVisible();
+    expect(await page.evaluate(() => Object.keys(sessionStorage).filter((key) => key.startsWith("sitepulse.audit.")))).toEqual([]);
+
+    await page.reload();
+    release.resolve();
+    await expect(page.getByRole("heading", { name: "Report unavailable" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Reconnect" })).toHaveCount(0);
+    expect(calls).toBe(1);
+  });
+
+  test(`a query-bearing redirect warns on the report and drops saved intent at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 850 });
+    const query = "redirect-private-value";
+    const response = report(firstUrl, "mobile");
+    response.finalUrl = firstUrl + "landing?key=" + query;
+    const held = Promise.withResolvers<void>();
+    let calls = 0;
+    await page.route("**/api/audits", async (route) => {
+      calls++;
+      await held.promise;
+      await route.fulfill({ json: response });
+    });
+    const storedKeys = () => page.evaluate(() =>
+      Object.keys(sessionStorage).filter((key) => key.startsWith("sitepulse.audit.")),
+    );
+    const address = page.getByRole("textbox", { name: "Webpage address" });
+    await address.fill(firstUrl);
+    await expect(address).toHaveAccessibleDescription(/redirect.*query parameters/i);
+    await page.getByRole("button", { name: "Analyze page" }).click();
+    await expect(page.getByRole("heading", { name: "Analyzing your page" })).toBeVisible();
+    expect(await storedKeys()).toHaveLength(1);
+    held.resolve();
+    await expect(page).toHaveURL(/\/report\//);
+    await expect(page.getByText("An address in this test has query parameters. Reloading discards this report.")).toBeVisible();
+    await expect(page.locator("main")).not.toContainText(query);
+    expect(new URL(page.url()).search).toBe("");
+    expect(await storedKeys()).toEqual([]);
+
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Report unavailable" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Reconnect" })).toHaveCount(0);
+    expect(calls).toBe(1);
+  });
+}
