@@ -45,3 +45,15 @@ export function checkPageAddress(value: string): AddressCheck {
   url.hash = "";
   return { status: "valid", url: url.href };
 }
+
+export function hasPageQuery(address: string) {
+  return Boolean(URL.parse(address)?.search);
+}
+
+export function displayPageAddress(address: string) {
+  const url = URL.parse(address);
+  if (!url) return address;
+  if (!url.search) return url.href;
+  url.search = "";
+  return url.href + " (query hidden)";
+}

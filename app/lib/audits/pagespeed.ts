@@ -1,5 +1,6 @@
 import { categories, type AuditSnapshot, type Category, type Device, type Finding, type Metric } from "./contract.ts";
 import { AuditError } from "./errors.ts";
+import { normalizeDocumentOutcome } from "./document-outcome.ts";
 import { readJson, record } from "./json.ts";
 
 const providerUrl = "https://www.googleapis.com/pagespeedonline/v5/runPagespeed";
@@ -107,6 +108,7 @@ export function normalizePageSpeed(payload: unknown, requestedUrl: string, devic
       lighthouseVersion: version,
       runAt: new Date(runTime).toISOString(),
       throttlingMethod: shortText(settings?.throttlingMethod, 40),
+      documentOutcome: normalizeDocumentOutcome(audits, lighthouse.mainDocumentUrl ?? lighthouse.finalUrl),
       scores,
       metrics,
       findings: auditFindings(grouped, audits),

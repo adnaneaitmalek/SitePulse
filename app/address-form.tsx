@@ -1,133 +1,100 @@
 "use client";
 
-import { startTransition, useActionState, useRef, useState, type FormEvent } from "react";
-import { validateAddress } from "./address-action";
-import { FieldSummary } from "./field-summary";
-import { LabSummary } from "./lab-summary";
-import type { AuditFailure, AuditReport, Device } from "./lib/audits/contract";
-import { MAX_ADDRESS_LENGTH, type AddressCheck } from "./lib/page-address";
+import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState, useTransition, type FormEvent } from "react";
+import { Icon } from "./ui-icon";
+import { createJourney, useJourney } from "./lib/audit-journey";
+import type { Device } from "./lib/audits/contract";
+import { checkPageAddress, hasPageQuery, MAX_ADDRESS_LENGTH } from "./lib/page-address";
+import { queryAnalysisReloadWarning } from "./query-reload-notice";
 
-type CheckResult = AddressCheck | { status: "error"; message: string } | { status: "audit"; report: AuditReport };
-type FormResult = { address: string; device: Device; result: CheckResult } | null;
+export function AddressForm({ live, editId }: { live: boolean; editId: string }) {
+  const previous = useJourney(editId);
+  if (editId && previous === undefined) return <p className="form-help" role="status">Loading address…</p>;
+  return <LaunchForm key={editId} live={live} editing={Boolean(previous)}
+    initialUrl={previous?.url} initialDevice={previous?.device} />;
+}
 
-export function AddressForm({ live }: { live: boolean }) {
+function LaunchForm({ live, editing, initialUrl = "", initialDevice = "mobile" }: {
+  live: boolean;
+  editing: boolean;
+  initialUrl?: string;
+  initialDevice?: Device;
+}) {
+  const router = useRouter();
   const input = useRef<HTMLInputElement>(null);
-  const [address, setAddress] = useState("");
-  const [deviceChoice, setDeviceChoice] = useState<Device>("mobile");
-  const [lastCheck, submit, pending] = useActionState(
-    async (_previous: FormResult, data: FormData): Promise<FormResult> => {
-      const submitted = String(data.get("address") ?? "");
-      const device: Device = data.get("device") === "desktop" ? "desktop" : "mobile";
-      const submission = { address: submitted, device };
-      try {
-        if (live) {
-          const response = await fetch("/api/audits", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ url: submitted, device }),
-          });
-          if (response.ok) {
-            const report: AuditReport = await response.json();
-            return { ...submission, result: { status: "audit", report } };
-          }
-          const { error } = await response.json() as AuditFailure;
-          const invalid = response.status === 400 || response.status === 422;
-          if (invalid) input.current?.focus();
-          return {
-            ...submission,
-            result: { status: invalid ? "invalid" : "error", message: error.message },
-          };
-        }
-        const validation = await validateAddress(submitted);
-        if (validation.status === "invalid") input.current?.focus();
-        return { ...submission, result: validation };
-      } catch {
-        return {
-          ...submission,
-          result: {
-            status: "error",
-            message: live ? "The audit didn’t finish. Try again." : "The address check didn’t finish. Try again.",
-          },
-        };
-      }
-    },
-    null,
-  );
-  const result = !pending && lastCheck?.address === address && lastCheck.device === deviceChoice
-    ? lastCheck.result
-    : null;
-  const invalid = result?.status === "invalid";
+  const [address, setAddress] = useState(initialUrl);
+  const [device, setDevice] = useState(initialDevice);
+  const [feedback, setFeedback] = useState<{ error: boolean; text: string }>();
+  const [submitted, startNavigation] = useTransition();
+  const checked = checkPageAddress(address);
+  const hasQuery = live && checked.status === "valid" && hasPageQuery(checked.url);
 
-  function submitForm(event: FormEvent<HTMLFormElement>) {
+  useEffect(() => {
+    if (editing) input.current?.focus();
+  }, [editing]);
+
+  function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending) return;
-    const data = new FormData(event.currentTarget);
-    startTransition(() => submit(data));
+    if (submitted) return;
+    if (checked.status === "invalid") {
+      setFeedback({ error: true, text: checked.message });
+      input.current?.focus();
+      return;
+    }
+    if (!live) {
+      setFeedback({ error: false, text: "Address format looks good." });
+      return;
+    }
+    const id = createJourney(checked.url, device);
+    startNavigation(() => router.push(`/analyzing/${id}`));
   }
 
   return (
-    <>
-      <form onSubmit={submitForm} className="address-form" noValidate>
-        <label htmlFor="address">Webpage address</label>
-        <div className="form-row">
-          <input
-            id="address"
-            name="address"
-            type="text"
-            inputMode="url"
-            autoComplete="url"
-            autoCapitalize="none"
-            spellCheck={false}
-            value={address}
-            onChange={(event) => setAddress(event.target.value)}
-            required
-            readOnly={pending}
-            maxLength={MAX_ADDRESS_LENGTH}
-            placeholder="example.com"
-            ref={input}
-            aria-invalid={invalid || undefined}
-            aria-describedby={invalid ? "address-message address-help" : "address-help"}
-          />
-          <button className="action" type="submit" disabled={pending}>
-            {live ? (pending ? "Running…" : "Run audit") : (pending ? "Checking…" : "Check URL")} <span aria-hidden="true">→</span>
+    <form className="address-form" onSubmit={submit} noValidate>
+      <div className="form-panel">
+        <label className="address-label" htmlFor="address">Webpage address</label>
+        <div className="address-input">
+          <Icon name="link" />
+          <input id="address" name="address" type="text" inputMode="url" autoComplete="off"
+            autoCapitalize="none" spellCheck={false} value={address}
+            onChange={(event) => { setAddress(event.target.value); setFeedback(undefined); }}
+            required maxLength={MAX_ADDRESS_LENGTH} placeholder="example.com" ref={input}
+            readOnly={submitted} aria-invalid={feedback?.error || undefined}
+            aria-describedby={live && !hasQuery
+              ? "address-privacy address-feedback address-recovery"
+              : "address-privacy address-feedback"} />
+        </div>
+        <div id="address-feedback" className="form-feedback" role="status" aria-atomic="true">
+          {feedback && <p className={feedback.error ? "form-error" : undefined}>{feedback.text}</p>}
+          {hasQuery && <p>{queryAnalysisReloadWarning}</p>}
+          {submitted && <span className="visually-hidden">Opening the analysis screen.</span>}
+        </div>
+        <div className="form-controls">
+          {live && (
+            <div className="device-choice">
+              <label htmlFor="device">Test device</label>
+              <div className="device-input">
+                <Icon name={device} />
+                <select id="device" value={device} disabled={submitted}
+                  onChange={(event) => setDevice(event.target.value === "desktop" ? "desktop" : "mobile")}>
+                  <option value="mobile">Mobile</option>
+                  <option value="desktop">Desktop</option>
+                </select>
+              </div>
+            </div>
+          )}
+          <button className="action" type="submit" disabled={submitted}>
+            {submitted ? "Starting analysis…" : live ? "Analyze page" : "Check address"}
+            {submitted ? <span className="action-spinner" aria-hidden="true" /> : <Icon name="forward" />}
           </button>
         </div>
-        <div id="address-message" className="form-result" role="status" aria-atomic="true">
-          {pending && <p>{live ? "Running a Lighthouse lab test…" : "Checking the address format…"}</p>}
-          {invalid && <p className="form-error">{result.message}</p>}
-          {result?.status === "valid" && (
-            <p><strong>Address format looks good.</strong> <span className="checked-url">{result.url}</span></p>
-          )}
-          {result?.status === "error" && (
-            <p className="form-error">{result.message}</p>
-          )}
-          {result?.status === "audit" && <p>Lighthouse results are ready below.</p>}
-        </div>
-        {live && (
-          <div className="device-choice">
-            <label htmlFor="device">Test device</label>
-            <select
-              id="device"
-              name="device"
-              disabled={pending}
-              value={deviceChoice}
-              onChange={(event) => setDeviceChoice(event.target.value === "desktop" ? "desktop" : "mobile")}
-            >
-              <option value="mobile">Mobile</option>
-              <option value="desktop">Desktop</option>
-            </select>
-          </div>
-        )}
-        <p id="address-help" className="form-help">
-          {live ? "Use a public webpage address without private information." : "This preview checks URL format only."}
-        </p>
-      </form>
-      {result?.status === "audit" && (
-        <div className="audit-summary">
-          <LabSummary report={result.report} />
-          <FieldSummary field={result.report.field} />
-        </div>
-      )}
-    </>
+      </div>
+      <p id="address-privacy" className="form-help">Use a public page address without passwords, access tokens, or other private information.</p>
+      {live && !hasQuery && <p id="address-recovery" className="form-help">
+        Reloading can interrupt the test. If a redirect adds query parameters, the report is lost on reload.
+      </p>}
+      {!live && <p className="form-help">Audit service unavailable. You can still check the address format.</p>}
+    </form>
   );
 }

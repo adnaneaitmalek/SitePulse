@@ -2,12 +2,15 @@ import { createHmac } from "node:crypto";
 import { isIP } from "node:net";
 import { categories, type AuditSnapshot } from "./contract.ts";
 import { AuditError } from "./errors.ts";
+import { isDocumentOutcome } from "./document-outcome.ts";
 import { readJson, record } from "./json.ts";
 
 export interface AuditStore {
   consume(key: string, limit: number, seconds: number, deadline?: AbortSignal): Promise<number>;
   get(key: string): Promise<AuditSnapshot | null>;
   put(key: string, report: AuditSnapshot): Promise<void>;
+  acquire(key: string, owner: string, seconds: number): Promise<boolean>;
+  release(key: string, owner: string): Promise<void>;
 }
 
 export interface CruxCache extends Pick<AuditStore, "consume"> {
@@ -29,6 +32,13 @@ end
 return 0
 `;
 
+const releaseLease = `
+if redis.call("GET", KEYS[1]) == ARGV[1] then
+  return redis.call("DEL", KEYS[1])
+end
+return 0
+`;
+
 export function auditClientKey(headers: Headers, secret: string, onVercel: boolean): string {
   const forwarded = onVercel ? headers.get("x-vercel-forwarded-for") : null;
   const source = forwarded && isIP(forwarded) ? forwarded : "shared";
@@ -44,6 +54,7 @@ function isCachedSnapshot(value: unknown): value is AuditSnapshot {
       lab?.provider !== "google-pagespeed-insights-v5" || typeof lab.lighthouseVersion !== "string" ||
       typeof lab.runAt !== "string" || !Number.isFinite(Date.parse(lab.runAt)) ||
       (lab.throttlingMethod !== null && typeof lab.throttlingMethod !== "string") ||
+      (lab.documentOutcome !== undefined && !isDocumentOutcome(lab.documentOutcome)) ||
       !scores || !Array.isArray(lab.metrics) || !Array.isArray(lab.findings)) return false;
 
   const validScore = (score: unknown) => typeof score === "number" && score >= 0 && score <= 1;
@@ -99,6 +110,15 @@ export function redisAuditStore(endpoint: URL, token: string, fetcher = fetch): 
         throw new AuditError("AUDIT_UNAVAILABLE");
       }
       return result;
+    },
+    async acquire(key, owner, seconds) {
+      const result = await run(["SET", key, owner, "NX", "EX", seconds]);
+      if (result === "OK") return true;
+      if (result === null) return false;
+      throw new AuditError("AUDIT_UNAVAILABLE");
+    },
+    async release(key, owner) {
+      await run(["EVAL", releaseLease, 1, key, owner]);
     },
     async get(key) {
       const cached = await run(["GET", key]);
