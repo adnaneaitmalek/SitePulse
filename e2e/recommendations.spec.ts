@@ -177,3 +177,56 @@ test("a legacy saved report retains its estimate and explains unavailable eviden
   await expect(row).toContainText("Overall time (legacy estimate)");
   await expect(row).toContainText("No resource examples are available in this report.");
 });
+
+test("a query-bearing redirect keeps safe evidence and the supported lead in a saturated report", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const secret = "private-redirect-token";
+  const technical = Array.from({ length: 16 }, (_, index) => "new-performance-audit-" + index);
+  const safeResource = "https://assets.example.com/public.js";
+  let evidence = "";
+  await page.route("**/api/audits", async (route) => {
+    const input: AuditRequest = route.request().postDataJSON();
+    const snapshot = normalizePageSpeed({
+      lighthouseResult: {
+        lighthouseVersion: "13.7.0",
+        fetchTime: "2026-12-10T20:00:00Z",
+        finalDisplayedUrl: url + "destination?token=" + secret,
+        categories: {
+          performance: { score: 0.52, auditRefs: [...technical, "unused-javascript"].map((id) => ({ id })) },
+        },
+        audits: {
+          ...Object.fromEntries(technical.map((id) => [id, {
+            title: "Technical result " + secret, score: 0, scoreDisplayMode: "metricSavings",
+            metricSavings: { LCP: 90_000 },
+          }])),
+          "unused-javascript": {
+            title: "Reduce unused JavaScript", score: 0, scoreDisplayMode: "numeric",
+            details: { type: "opportunity", overallSavingsMs: 100, items: [
+              { url: "https://assets.example.com/private%2Dredirect%2Dtoken.js" },
+              { node: { selector: "main > #" + secret } },
+              { url: safeResource, wastedBytes: 200 },
+            ] },
+          },
+        },
+      },
+    }, input.url, input.device);
+    evidence = JSON.stringify(snapshot.lab.findings);
+    await route.fulfill({ json: { ...result(input, "findings"), ...snapshot, cache: "miss" } });
+  });
+
+  await page.goto("/");
+  await page.getByRole("textbox", { name: "Webpage address" }).fill(url);
+  await page.getByRole("button", { name: "Analyze page" }).click();
+  await expect(page.getByRole("heading", { name: "Ship less JavaScript on this page", exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "Review findings" }).click();
+  const findings = page.getByRole("region", { name: "Recommendations", exact: true });
+  const performance = findings.getByRole("region", { name: "Performance", exact: true });
+  await expect(performance).toContainText("Coverage is incomplete");
+  const lead = performance.locator("summary").first();
+  await expect(lead).toContainText("Ship less JavaScript on this page");
+  await lead.click();
+  await expect(performance.getByText(safeResource, { exact: true })).toBeVisible();
+  await expect(page.locator("body")).not.toContainText(secret);
+  expect(evidence).not.toMatch(/private(?:%2d|-)redirect(?:%2d|-)token/i);
+  expect(await page.evaluate(() => Object.keys(sessionStorage).filter((key) => key.startsWith("sitepulse.audit.")))).toEqual([]);
+});

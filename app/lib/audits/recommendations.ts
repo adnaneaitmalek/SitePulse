@@ -1,7 +1,7 @@
 import { categories, type AuditSnapshot, type Finding, type SavingMetric } from "./contract.ts";
 import { readDocumentOutcome } from "./document-outcome.ts";
-import { auditTitle, compareFindings, safeAuditId } from "./finding-evidence.ts";
-import { guidance, httpGuidance } from "./recommendation-guide.ts";
+import { auditTitle, prioritizeFindings, safeAuditId } from "./finding-evidence.ts";
+import { httpGuidance } from "./recommendation-guide.ts";
 
 export const savingsLabels = {
   LCP: "Main content load (LCP)",
@@ -14,18 +14,13 @@ export function reportRecommendations(lab: AuditSnapshot["lab"]) {
   const outcome = readDocumentOutcome(lab);
   const unsuccessful = outcome.state === "unsuccessful";
   const groups = categories.map((category) => {
-    const findings = lab.findings
-      .filter((finding) => finding.category === category && safeAuditId(finding.id) && finding.id !== "http-status-code")
-      .sort(compareFindings);
-    const modernGuides = new Set(findings.filter(({ id }) => id.endsWith("-insight")).map(({ id }) => guidance.get(id)));
-    const rows = findings.flatMap((finding) => {
-      const guide = guidance.get(finding.id);
-      if (guide && modernGuides.has(guide) && !finding.id.endsWith("-insight")) return [];
-      const action = !unsuccessful && guide?.category === category ? guide : undefined;
-      return [{ finding, action, title: action?.title ?? auditTitle(finding.title) ?? finding.id }];
+    const findings = lab.findings.filter((finding) =>
+      finding.category === category && safeAuditId(finding.id) && finding.id !== "http-status-code");
+    // Reuse the selection order for older stored reports, which may still contain aliases.
+    const rows = prioritizeFindings(findings).map(({ finding, guide }) => {
+      const action = unsuccessful ? undefined : guide;
+      return { finding, action, title: action?.title ?? auditTitle(finding.title) ?? finding.id };
     });
-    // Keep technical checks visible while placing actionable rows first in each category.
-    rows.sort((a, b) => Number(Boolean(b.action)) - Number(Boolean(a.action)));
     return { category, rows, coverage: lab.findingCoverage?.[category] };
   });
 

@@ -1,4 +1,4 @@
-import type { Category, InsightCheck } from "./contract.ts";
+import type { Category, Finding, InsightCheck } from "./contract.ts";
 
 type Guide = {
   category: Category;
@@ -197,7 +197,12 @@ const guides = [
     "https://developers.google.com/search/docs/crawling-indexing/links-crawlable"),
 ];
 
-export const guidance = new Map<string, Guide>(guides.flatMap((entry) => entry.ids.map((id) => [id, entry])));
+const guidance = new Map<string, Guide>(guides.flatMap((entry) => entry.ids.map((id) => [id, entry])));
+export function findingGuide({ id, category }: Pick<Finding, "id" | "category">) {
+  const guide = guidance.get(id);
+  return guide?.category === category ? guide : undefined;
+}
+
 export const checkGuidance = {
   requestDiscoverable: {
     label: "Main image was not discoverable from the initial document",

@@ -10,17 +10,18 @@ const url = "https://example.com/";
 function snapshot(
   audits: Record<string, unknown>,
   byCategory: Partial<Record<(typeof categories)[number], string[]>> = { performance: Object.keys(audits) },
+  addresses = { requested: url, final: url },
 ): AuditSnapshot {
   return normalizePageSpeed({
     lighthouseResult: {
       lighthouseVersion: "13.7.0",
       fetchTime: "2026-12-10T20:00:00Z",
-      finalUrl: url,
+      finalUrl: addresses.final,
       categories: Object.fromEntries(Object.entries(byCategory).map(([category, ids]) =>
         [category, { score: 0.95, auditRefs: ids.map((id) => ({ id })) }])),
       audits,
     },
-  }, url, "mobile");
+  }, addresses.requested, "mobile");
 }
 
 function failed(overrides: Record<string, unknown> = {}) {
@@ -205,4 +206,97 @@ test("Redis accepts legacy and bounded modern evidence and rejects unsafe extend
 
   stored = JSON.stringify({ ...result, lab: { ...result.lab, findingCoverage: [] } });
   assert.equal(await redis.get("test-key"), null);
+});
+
+test("category limits reserve room for supported distinct findings before technical checks", () => {
+  const perfTechnical = Array.from({ length: 16 }, (_, index) => "a-technical-perf-" + index);
+  const a11yTechnical = Array.from({ length: 16 }, (_, index) => "a-technical-a11y-" + index);
+  const audits = {
+    ...Object.fromEntries(perfTechnical.map((id) => [id, failed({ metricSavings: { LCP: 90_000 } })])),
+    ...Object.fromEntries(a11yTechnical.map((id) => [id, failed()])),
+    "unused-javascript": failed({ details: { type: "opportunity", overallSavingsMs: 25 } }),
+    "render-blocking-insight": failed(),
+    "render-blocking-resources": failed({ details: { type: "opportunity", overallSavingsMs: 92_000 } }),
+    "button-name": failed(),
+  };
+  const { lab } = snapshot(audits, {
+    performance: [...perfTechnical, "render-blocking-resources", "unused-javascript", "render-blocking-insight"],
+    accessibility: [...a11yTechnical, "button-name"],
+  });
+
+  const performance = lab.findings.filter(({ category }) => category === "performance");
+  const accessibility = lab.findings.filter(({ category }) => category === "accessibility");
+  assert.equal(performance.length, 16);
+  assert.equal(accessibility.length, 16);
+  assert.deepEqual(performance.slice(0, 2).map(({ id }) => id), ["unused-javascript", "render-blocking-insight"]);
+  assert.equal(accessibility[0].id, "button-name");
+  assert.ok(!performance.some(({ id }) => id === "render-blocking-resources"));
+  assert.equal(reportRecommendations(lab).first?.finding.id, "unused-javascript");
+  assert.equal(lab.findingCoverage?.performance, "partial");
+  assert.equal(lab.findingCoverage?.accessibility, "partial");
+
+  // Replacing the legacy alias alone does not leave a gap or make coverage partial.
+  const exactlyFull = snapshot(audits, { performance: [
+    ...perfTechnical.slice(0, 15), "render-blocking-resources", "render-blocking-insight",
+  ] }).lab;
+  assert.equal(exactlyFull.findings.length, 16);
+  assert.equal(exactlyFull.findings[0].id, "render-blocking-insight");
+  assert.equal(exactlyFull.findingCoverage?.performance, "complete");
+});
+
+test("reflected submitted and redirect query values are withheld from normalized recommendation evidence", () => {
+  const { lab } = snapshot({
+    "render-blocking-insight": failed({
+      title: "A reflected inbound-secret title",
+      metricSavings: { LCP: 220 },
+      details: { type: "table", items: [
+        { url: "https://cdn.example.com/inbound%2Dsecret.js" },
+        { url: "https://cdn.example.com/redirect%20phrase.css" },
+        { url: "https://cdn.example.com/redirect+phrase-alt.css" },
+        { url: "https://cdn.example.com/DOUBLE-TOKEN.js" },
+        { url: "https://cdn.example.com/inbound-secret.png", node: { selector: "main > img.hero" } },
+        { url: "https://cdn.example.com/public.css", wastedMs: 12 },
+      ] },
+    }),
+    "lcp-discovery-insight": failed({
+      details: { type: "list", items: [
+        { type: "node", selector: "main > #inbound-secret" },
+        { type: "node", selector: "main > #second-value" },
+        { type: "node", selector: "main > .logo" },
+      ] },
+    }),
+    "uncatalogued-audit": failed({ title: "Finding containing redirect+phrase" }),
+    "second-value": failed(),
+  }, undefined, {
+    requested: url + "?key=inbound-secret&key=second-value&encoded=double%252Dtoken",
+    final: url + "destination?new=redirect+phrase",
+  });
+
+  const blocking = lab.findings.find(({ id }) => id === "render-blocking-insight");
+  assert.equal(blocking?.title, "render-blocking-insight");
+  assert.deepEqual(blocking?.evidence.metricSavings, { LCP: 220 });
+  assert.deepEqual(blocking?.evidence.samples, [
+    { kind: "element", label: "main > img.hero" },
+    { kind: "url", label: "https://cdn.example.com/public.css", wastedMs: 12 },
+  ]);
+  assert.deepEqual(lab.findings.find(({ id }) => id === "lcp-discovery-insight")?.evidence.samples, [
+    { kind: "element", label: "main > .logo" },
+  ]);
+  assert.equal(lab.findings.find(({ id }) => id === "uncatalogued-audit")?.title, "uncatalogued-audit");
+  assert.equal(lab.findingCoverage?.performance, "partial");
+  assert.doesNotMatch(JSON.stringify(lab.findings), /inbound(?:-|%2d)secret|redirect(?:[+ ]|%20)phrase|double-token|second-value/i);
+});
+
+test("ambiguous query encoding withholds provider labels while keeping curated findings and numeric evidence", () => {
+  const { lab } = snapshot({
+    "render-blocking-insight": failed({
+      title: "Provider title",
+      metricSavings: { LCP: 220 },
+      details: { type: "table", items: [{ url: "https://cdn.example.com/site.css" }] },
+    }),
+  }, undefined, { requested: url + "?key=%E0%A4", final: url });
+  assert.equal(lab.findings[0].title, "render-blocking-insight");
+  assert.equal(lab.findings[0].evidence.samples, undefined);
+  assert.deepEqual(lab.findings[0].evidence.metricSavings, { LCP: 220 });
+  assert.equal(reportRecommendations(lab).first?.action?.title, "Move non-critical files out of the render path");
 });

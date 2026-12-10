@@ -74,7 +74,7 @@ export function normalizePageSpeed(payload: unknown, requestedUrl: string, devic
       documentOutcome: normalizeDocumentOutcome(audits, lighthouse.mainDocumentUrl ?? lighthouse.finalUrl),
       scores,
       metrics,
-      ...normalizeFindings(grouped, audits),
+      ...normalizeFindings(grouped, audits, [requestedUrl, finalUrl]),
     },
   };
 }

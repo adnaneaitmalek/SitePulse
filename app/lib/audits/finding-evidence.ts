@@ -1,7 +1,9 @@
 import {
   categories, insightChecks, savingMetrics, type Category, type Finding, type FindingCoverage, type ResourceSample,
 } from "./contract.ts";
+import { MAX_ADDRESS_LENGTH } from "../page-address.ts";
 import { record } from "./json.ts";
+import { findingGuide } from "./recommendation-guide.ts";
 
 const findingsPerCategory = 16;
 const samplesPerFinding = 3;
@@ -31,7 +33,7 @@ function checkedScore(value: unknown): value is number {
 // Audit names are technical labels. Never keep provider prose, snippets or embedded addresses.
 export function auditTitle(value: unknown): string | null {
   if (typeof value !== "string" || value.length > 180 || !value.trim() ||
-      /[/?#@%&<>=\x00-\x1f\x7f]/u.test(value)) return null;
+      /[\\/?#@%&<>=\x00-\x1f\x7f]/u.test(value)) return null;
   return value.trim();
 }
 
@@ -57,7 +59,45 @@ function elementSelector(value: unknown): string | null {
   return /^[a-z0-9_.#*> :()-]+$/i.test(selector) && !selector.includes("://") ? selector : null;
 }
 
-function resourceSamples(details: Record<string, unknown> | undefined): ResourceSample[] {
+function comparableText(value: string): string | null {
+  // Compare both URL and form encodings, including a value encoded more than once.
+  for (let depth = 0; /%[\da-f]{2}/i.test(value); depth++) {
+    if (depth === 4) return null;
+    try {
+      value = decodeURIComponent(value);
+    } catch {
+      return null;
+    }
+  }
+  return value.replace(/\+/g, " ").normalize("NFKC").toLowerCase();
+}
+
+function queryReflectionCheck(addresses: readonly string[]) {
+  const values = new Set<string>();
+  for (const address of addresses) {
+    if (address.length > MAX_ADDRESS_LENGTH) return () => true;
+    const url = URL.parse(address);
+    if (!url) return () => true;
+    for (const value of url.searchParams.values()) {
+      if (!value) continue;
+      const comparable = comparableText(value);
+      // Malformed or deeply nested encodings make free-form evidence unsafe to retain.
+      if (comparable === null || comparable.includes("\uFFFD")) return () => true;
+      values.add(comparable);
+    }
+  }
+  const queryValues = Array.from(values);
+  return (text: string) => {
+    if (!queryValues.length) return false;
+    const comparable = comparableText(text);
+    return comparable === null || queryValues.some((value) => comparable.includes(value));
+  };
+}
+
+function resourceSamples(
+  details: Record<string, unknown> | undefined,
+  reflectsQuery: (value: string) => boolean,
+): ResourceSample[] {
   const samples: ResourceSample[] = [];
   let remaining = sampledRows;
 
@@ -75,9 +115,10 @@ function resourceSamples(details: Record<string, unknown> | undefined): Resource
       (wrappedUrl?.type === "url" ? resourceAddress(wrappedUrl.value) : null) ??
       (source?.type === "source-location" ? resourceAddress(source.url) : null);
     const node = row.type === "node" ? row : record(row.node);
+    const safeUrl = url && !reflectsQuery(url) ? url : null;
     const selector = elementSelector(node?.selector);
-    const kind = url ? "url" : "element";
-    const label = url ?? selector;
+    const kind = safeUrl ? "url" : "element";
+    const label = safeUrl ?? (selector && !reflectsQuery(selector) ? selector : null);
     if (label && !samples.some((sample) => sample.kind === kind && sample.label === label)) {
       const sample: ResourceSample = { kind, label };
       for (const field of samplesFields) {
@@ -127,7 +168,7 @@ function failedInsightChecks(id: string, details: Record<string, unknown> | unde
   return insightChecks[id].filter((key) => record(items?.[key])?.value === false);
 }
 
-export function compareFindings(a: Finding, b: Finding) {
+function compareFindings(a: Finding, b: Finding) {
   if (a.category === "performance" && b.category === "performance") {
     for (const metric of savingMetrics) {
       const difference = (b.evidence.metricSavings?.[metric] ?? 0) - (a.evidence.metricSavings?.[metric] ?? 0);
@@ -143,7 +184,23 @@ export function compareFindings(a: Finding, b: Finding) {
   return (a.score ?? 1) - (b.score ?? 1) || a.id.localeCompare(b.id, "en");
 }
 
-export function normalizeFindings(grouped: Record<string, unknown>, audits: Record<string, unknown>) {
+export function prioritizeFindings(findings: readonly Finding[]) {
+  const candidates = findings.map((finding) => ({ finding, guide: findingGuide(finding) }));
+  // An active modern insight supersedes its legacy audits in the same category.
+  // In legacy-only reports, separate checks can share a guide without being aliases of one another.
+  const modernGuides = new Set(candidates.flatMap(({ finding, guide }) =>
+    guide && finding.id.endsWith("-insight") ? [guide] : []));
+  return candidates
+    .filter(({ finding, guide }) => !guide || finding.id.endsWith("-insight") || !modernGuides.has(guide))
+    .sort((a, b) => Number(Boolean(b.guide)) - Number(Boolean(a.guide)) || compareFindings(a.finding, b.finding));
+}
+
+export function normalizeFindings(
+  grouped: Record<string, unknown>,
+  audits: Record<string, unknown>,
+  targetAddresses: readonly string[],
+) {
+  const reflectsQuery = queryReflectionCheck(targetAddresses);
   const findings: Finding[] = [];
   const findingCoverage: Record<Category, FindingCoverage> = {
     performance: "unavailable", accessibility: "unavailable", "best-practices": "unavailable", seo: "unavailable",
@@ -188,8 +245,14 @@ export function normalizeFindings(grouped: Record<string, unknown>, audits: Reco
       else if (mode !== "informative") partial = true;
       if (score === null ? !hasEstimate : score >= 0.9) continue;
 
+      // Catalog IDs describe fixed checks. Any uncatalogued ID or title is provider text.
+      if (!findingGuide({ id, category }) && id !== "http-status-code" && reflectsQuery(id)) {
+        partial = true;
+        continue;
+      }
+      const title = auditTitle(audit.title);
       candidates.push({
-        id, category, title: auditTitle(audit.title) ?? id, score,
+        id, category, title: title && !reflectsQuery(title) ? title : id, score,
         evidence: {
           displayValue: id === "http-status-code" && typeof audit.displayValue === "string" &&
             /^\d{3}$/.test(audit.displayValue.trim()) ? audit.displayValue.trim() : null,
@@ -200,17 +263,18 @@ export function normalizeFindings(grouped: Record<string, unknown>, audits: Reco
       });
     }
 
-    // Reserve room in every category, then extract samples for the retained findings only.
-    const retained = candidates.sort(compareFindings).slice(0, findingsPerCategory);
-    for (const finding of retained) {
+    // Technical evidence can use remaining slots after supported, distinct findings.
+    const prioritized = prioritizeFindings(candidates);
+    const retained = prioritized.slice(0, findingsPerCategory);
+    for (const { finding } of retained) {
       const details = record(record(audits[finding.id])?.details);
-      const samples = resourceSamples(details);
+      const samples = resourceSamples(details, reflectsQuery);
       const failedChecks = failedInsightChecks(finding.id, details);
       if (failedChecks.length) finding.evidence.failedChecks = failedChecks;
       if (samples.length) finding.evidence.samples = samples;
       findings.push(finding);
     }
-    if (evaluated) findingCoverage[category] = partial || candidates.length > retained.length ? "partial" : "complete";
+    if (evaluated) findingCoverage[category] = partial || prioritized.length > retained.length ? "partial" : "complete";
   }
 
   return { findings, findingCoverage };
