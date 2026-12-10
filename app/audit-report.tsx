@@ -1,12 +1,16 @@
 import Link from "next/link";
-import { useEffect } from "react";
+import { useEffect, type ReactNode } from "react";
 import type { AuditReport } from "./lib/audits/contract";
 import { displayPageAddress } from "./lib/page-address";
 import { DocumentNotice } from "./document-notice";
+import { AuditRecommendations, RecommendationLead } from "./audit-recommendations";
+import { reportRecommendations } from "./lib/audits/recommendations";
+import { Icon } from "./ui-icon";
 import { ReportReloadNotice } from "./query-reload-notice";
 import { FieldSummary } from "./field-summary";
 import { LabMeasurements, LabSummary } from "./lab-summary";
 import "./audit-report.css";
+import "./audit-recommendations.css";
 
 const runTime = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" });
 const resultSource = {
@@ -17,6 +21,7 @@ const resultSource = {
 
 export function AuditReportView({ report }: { report: AuditReport }) {
   const [source, sourceDetail] = resultSource[report.cache];
+  const recommendations = reportRecommendations(report.lab);
   return (
     <article id="audit-report" className="audit-summary" aria-labelledby="audit-title" tabIndex={-1}>
       <header className="audit-header">
@@ -37,10 +42,16 @@ export function AuditReportView({ report }: { report: AuditReport }) {
       </header>
       <DocumentNotice lab={report.lab} />
       <ReportSections />
+      <RecommendationLead model={recommendations}>
+        <ReportSectionLink className="recommendation-link" fragment="#audit-recommendations">
+          Review findings <Icon name="forward" />
+        </ReportSectionLink>
+      </RecommendationLead>
       <div className="audit-overview">
         <LabSummary lab={report.lab} />
         <FieldSummary field={report.field} />
       </div>
+      <AuditRecommendations model={recommendations} />
       <LabMeasurements metrics={report.lab.metrics} />
       <footer className="audit-footer">
         <Link href="/methodology">About the data</Link>
@@ -52,6 +63,7 @@ export function AuditReportView({ report }: { report: AuditReport }) {
 const reportSections = [
   { fragment: "#audit-scores", label: "Scores" },
   { fragment: "#audit-field", label: "Visitor data" },
+  { fragment: "#audit-recommendations", label: "Recommendations" },
   { fragment: "#audit-measurements", label: "Lab measurements" },
 ] as const;
 
@@ -60,6 +72,21 @@ function revealSection(fragment: string) {
   const target = document.getElementById(fragment.slice(1));
   target?.scrollIntoView();
   target?.focus({ preventScroll: true });
+}
+
+function ReportSectionLink({ fragment, children, className }: {
+  fragment: (typeof reportSections)[number]["fragment"];
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <Link className={className} href={fragment} prefetch={false} onNavigate={(event) => {
+      event.preventDefault();
+      // Next's History API integration keeps the current report route state on this entry.
+      if (window.location.hash !== fragment) window.history.pushState(null, "", fragment);
+      revealSection(fragment);
+    }}>{children}</Link>
+  );
 }
 
 function ReportSections() {
@@ -80,12 +107,7 @@ function ReportSections() {
   return (
     <nav className="audit-nav" aria-label="Audit sections">
       {reportSections.map(({ fragment, label }) => (
-        <Link key={fragment} href={fragment} prefetch={false} onNavigate={(event) => {
-          event.preventDefault();
-          // Next's History API integration keeps the current report route state on this entry.
-          if (window.location.hash !== fragment) window.history.pushState(null, "", fragment);
-          revealSection(fragment);
-        }}>{label}</Link>
+        <ReportSectionLink key={fragment} fragment={fragment}>{label}</ReportSectionLink>
       ))}
     </nav>
   );

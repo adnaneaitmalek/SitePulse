@@ -4,6 +4,7 @@ import { categories, type AuditSnapshot } from "./contract.ts";
 import { AuditError } from "./errors.ts";
 import { isDocumentOutcome } from "./document-outcome.ts";
 import { readJson, record } from "./json.ts";
+import { isFindingCoverage, isFindingEvidence, safeAuditId } from "./finding-evidence.ts";
 
 export interface AuditStore {
   consume(key: string, limit: number, seconds: number, deadline?: AbortSignal): Promise<number>;
@@ -55,7 +56,8 @@ function isCachedSnapshot(value: unknown): value is AuditSnapshot {
       typeof lab.runAt !== "string" || !Number.isFinite(Date.parse(lab.runAt)) ||
       (lab.throttlingMethod !== null && typeof lab.throttlingMethod !== "string") ||
       (lab.documentOutcome !== undefined && !isDocumentOutcome(lab.documentOutcome)) ||
-      !scores || !Array.isArray(lab.metrics) || !Array.isArray(lab.findings)) return false;
+      (lab.findingCoverage !== undefined && !isFindingCoverage(lab.findingCoverage)) ||
+      !scores || !Array.isArray(lab.metrics) || !Array.isArray(lab.findings) || lab.findings.length > 80) return false;
 
   const validScore = (score: unknown) => typeof score === "number" && score >= 0 && score <= 1;
   return categories.some((category) => validScore(scores[category])) &&
@@ -68,14 +70,9 @@ function isCachedSnapshot(value: unknown): value is AuditSnapshot {
     }) &&
     lab.findings.every((value) => {
       const finding = record(value);
-      const evidence = record(finding?.evidence);
-      return typeof finding?.id === "string" && typeof finding.title === "string" &&
+      return safeAuditId(finding?.id) && typeof finding?.title === "string" && finding.title.length <= 180 &&
         categories.some((category) => category === finding.category) &&
-        (finding.score === null || validScore(finding.score)) && Boolean(evidence) &&
-        (evidence?.displayValue === null || typeof evidence?.displayValue === "string") &&
-        (evidence?.estimatedSavingsMs === null ||
-          (typeof evidence?.estimatedSavingsMs === "number" &&
-            Number.isFinite(evidence.estimatedSavingsMs) && evidence.estimatedSavingsMs >= 0));
+        (finding.score === null || validScore(finding.score)) && isFindingEvidence(finding.evidence);
     });
 }
 

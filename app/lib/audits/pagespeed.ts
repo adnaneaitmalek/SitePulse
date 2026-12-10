@@ -1,7 +1,8 @@
-import { categories, type AuditSnapshot, type Category, type Device, type Finding, type Metric } from "./contract.ts";
+import { categories, type AuditSnapshot, type Category, type Device, type Metric } from "./contract.ts";
 import { AuditError } from "./errors.ts";
 import { normalizeDocumentOutcome } from "./document-outcome.ts";
 import { readJson, record } from "./json.ts";
+import { normalizeFindings } from "./finding-evidence.ts";
 
 const providerUrl = "https://www.googleapis.com/pagespeedonline/v5/runPagespeed";
 const metricDefinitions = [
@@ -24,44 +25,6 @@ function quantity(value: unknown): number | null {
 
 function shortText(value: unknown, limit: number): string | null {
   return typeof value === "string" && value.trim() ? value.trim().slice(0, limit) : null;
-}
-
-function auditFindings(
-  grouped: Record<string, unknown>,
-  audits: Record<string, unknown>,
-): Finding[] {
-  const findings: Finding[] = [];
-  for (const category of categories) {
-    const refs = record(grouped[category])?.auditRefs;
-    if (!Array.isArray(refs)) continue;
-
-    const seen = new Set<string>();
-    for (const ref of refs) {
-      const id = record(ref)?.id;
-      if (typeof id !== "string" || !/^[a-z0-9-]{1,90}$/.test(id) || seen.has(id)) continue;
-      seen.add(id);
-      const audit = record(audits[id]);
-      const value = score(audit?.score);
-      const mode = audit?.scoreDisplayMode;
-      const title = shortText(audit?.title, 180);
-      if (!title || value === null || value >= 0.9 || mode === "notApplicable" || mode === "manual" || mode === "error") continue;
-      findings.push({
-        id,
-        title,
-        category,
-        score: value,
-        evidence: {
-          displayValue: shortText(audit?.displayValue, 120),
-          estimatedSavingsMs: quantity(record(audit?.details)?.overallSavingsMs),
-        },
-      });
-    }
-  }
-  return findings.sort((a, b) => {
-    const group = categories.indexOf(a.category) - categories.indexOf(b.category);
-    const savings = (b.evidence.estimatedSavingsMs ?? 0) - (a.evidence.estimatedSavingsMs ?? 0);
-    return group || savings || (a.score ?? 1) - (b.score ?? 1);
-  }).slice(0, 80);
 }
 
 export function normalizePageSpeed(payload: unknown, requestedUrl: string, device: Device): AuditSnapshot {
@@ -111,7 +74,7 @@ export function normalizePageSpeed(payload: unknown, requestedUrl: string, devic
       documentOutcome: normalizeDocumentOutcome(audits, lighthouse.mainDocumentUrl ?? lighthouse.finalUrl),
       scores,
       metrics,
-      findings: auditFindings(grouped, audits),
+      ...normalizeFindings(grouped, audits),
     },
   };
 }
