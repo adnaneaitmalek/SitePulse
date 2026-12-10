@@ -11,7 +11,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ e
       <SiteHeader />
       <main id="main" tabIndex={-1} className="frame">
         <section className="hero" aria-labelledby="home-title">
-          <h1 id="home-title">See how fast your <span>page really is.</span></h1>
+          <h1 id="home-title">How fast is <span>your page?</span></h1>
           <p>Run a Lighthouse test on any public page. See how it loads for real Chrome visitors when their data is available.</p>
           <AddressForm live={auditConfig() !== null} editId={typeof edit === "string" ? edit : ""} />
         </section>
