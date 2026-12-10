@@ -449,6 +449,7 @@ for (const width of [320, 390, 768, 1440]) {
     const sections = [
       ["Scores", "audit-scores", "Lighthouse lab results"],
       ["Visitor data", "audit-field", "Chrome visitor data"],
+      ["Recommendations", "audit-recommendations", "Recommendations"],
       ["Lab measurements", "audit-measurements", "Lab measurements"],
     ] as const;
     const nav = page.getByRole("navigation", { name: "Audit sections" });

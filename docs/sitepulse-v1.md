@@ -63,6 +63,16 @@ If the submitted or final address has query parameters, the record stays in page
 
 The analyzing route replaces itself with the report on completion. In-app Back to start retains the address and device and leaves the request running. Reopening the same input while active reuses the journey. A hard reload may interrupt delivery. For inputs retained in tab storage, Reconnect makes an explicit cache-eligible request and respects Retry-After. An active run can be joined in the same server instance or return a pending response elsewhere. A completed cacheable result can be recovered if the browser lost the response. Query-bearing results, provider failures, and failed cache writes may need a new provider call after the lease ends. There is no durable job queue or guarantee work completes after tab exit or host termination. A report link requires the originating tab.
 
+## Recommendation evidence
+
+ADN-19 uses the same versioned report and cache keys. New Lighthouse results include coverage per category and bounded evidence. Existing snapshots can still show guidance for known failed audit IDs and their legacy time estimate. Older reports may lack check coverage and resource examples.
+
+The report uses named Lighthouse time estimates in the order LCP, FCP, TBT and INP. Within each metric, it sorts the larger estimates first. Legacy overall timing and byte estimates have separate priority. It never adds estimates or infers a score change. A failed document response takes precedence and its audit rows describe the tested response. Chrome visitor data remains independent of the recommendation rules.
+
+A finding can include up to three samples across a maximum of sixteen findings per category. Supported findings are selected first after modern insights replace their legacy aliases. Technical findings can fill the remaining slots. Samples use a small allowlist of metrics and labels. Resource addresses are query-free plain text. The normalizer discards URL credentials, query strings, fragments, snippets and free-form provider details. It also suppresses sample labels and provider text that reflect query values from either the submitted or final address. Remediation links use curated official sources.
+
+The report keeps the lab and visitor evidence separate as in [PageSpeed Insights](https://developers.google.com/speed/docs/insights/v5/about). Its expandable findings place the observation next to affected resource examples, following the resource-level drill-down in [DebugBear](https://www.debugbear.com/docs/waterfall). Evidence normalization follows the upstream [Lighthouse insight adapter](https://github.com/GoogleChrome/lighthouse/blob/main/core/audits/insights/insight-audit.js) and [detail types](https://github.com/GoogleChrome/lighthouse/blob/main/types/lhr/audit-details.d.ts).
+
 ## Delivery sequence
 
 1. ADN-16 builds the preview-ready shell, validating URL format with no audit submission. Verify desktop and phone navigation, accessibility and the quality checks.

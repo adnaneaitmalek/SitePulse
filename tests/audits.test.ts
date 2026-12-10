@@ -30,7 +30,7 @@ const fixture = {
         title: "Improve image delivery",
         score: 0.5,
         displayValue: "Estimated savings",
-        details: { overallSavingsMs: 120 },
+        details: { type: "opportunity", overallSavingsMs: 120 },
       },
     },
   },

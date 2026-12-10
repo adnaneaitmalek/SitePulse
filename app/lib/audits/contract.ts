@@ -17,6 +17,25 @@ export type Metric = {
   unit: "ms" | "unitless";
 };
 
+export const savingMetrics = ["LCP", "FCP", "TBT", "INP"] as const;
+export type SavingMetric = (typeof savingMetrics)[number];
+export const insightChecks = {
+  "lcp-discovery-insight": ["requestDiscoverable", "eagerlyLoaded", "priorityHinted"],
+  "document-latency-insight": ["noRedirects", "serverResponseIsFast", "usesCompression"],
+} as const;
+
+export type InsightCheck = (typeof insightChecks)[keyof typeof insightChecks][number];
+export type FindingCoverage = "complete" | "partial" | "unavailable";
+
+export type ResourceSample = {
+  kind: "url" | "element";
+  label: string;
+  wastedBytes?: number;
+  wastedMs?: number;
+  cacheLifetimeMs?: number;
+  mainThreadTime?: number;
+};
+
 export type Finding = {
   id: string;
   category: Category;
@@ -25,6 +44,10 @@ export type Finding = {
   evidence: {
     displayValue: string | null;
     estimatedSavingsMs: number | null;
+    estimatedSavingsBytes?: number;
+    metricSavings?: Partial<Record<SavingMetric, number>>;
+    samples?: ResourceSample[];
+    failedChecks?: InsightCheck[];
   };
 };
 
@@ -45,6 +68,7 @@ export type AuditSnapshot = {
     scores: Record<Category, number | null>;
     metrics: Metric[];
     findings: Finding[];
+    findingCoverage?: Record<Category, FindingCoverage>;
   };
 };
 
