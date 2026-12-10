@@ -23,7 +23,7 @@ function report(url: string, device: Device): AuditReport {
         "best-practices": null,
         seo: null,
       },
-      metrics: [],
+      metrics: [{ id: "largest-contentful-paint", label: "Main content load", value: 1580, unit: "ms" }],
       findings: [],
     },
     field: device === "desktop" ? { status: "unavailable", reason: "not-configured" } : {
@@ -91,7 +91,7 @@ test("switching devices hides the old report until the new audit succeeds", asyn
   await expect(panel).toHaveCount(0);
   await submit.click();
   await expect(panel.getByText("96 / 100", { exact: true })).toBeVisible();
-  await expect(panel).toContainText("Desktop");
+  await expect(page.getByRole("article", { name: "example.com" })).toContainText("Desktop");
   await expect(panel.getByText("82 / 100", { exact: true })).toHaveCount(0);
   await expect(device).toHaveValue("desktop");
 });
@@ -107,8 +107,50 @@ test("field data at phone width shows the scope, date window, units and missing 
   await expect(field).toContainText("Whole site · Phone");
   await expect(field).toContainText("2026-11-10 to 2026-12-07");
   await expect(field).toContainText("2,500 ms");
-  await expect(field).toContainText("0.12 · Needs improvement");
+  await expect(field.getByText("0.12", { exact: true })).toBeVisible();
+  await expect(field.getByText("Needs improvement", { exact: true })).toBeVisible();
   await expect(field.getByText("Unavailable", { exact: true })).toBeVisible();
   await expect(field).toContainText("there’s no overall assessment");
   await expect(field.getByText("82 / 100", { exact: true })).toHaveCount(0);
+});
+
+test("report navigation and measurement explanations work with the keyboard", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.getByRole("textbox", { name: "Webpage address" }).fill(firstUrl);
+  await page.getByRole("button", { name: "Run audit" }).click();
+  const reportLink = page.getByRole("link", { name: "View audit report" });
+  await reportLink.focus();
+  await reportLink.press("Enter");
+  await expect(page.getByRole("article", { name: "example.com" })).toBeFocused();
+
+  const navigation = page.getByRole("navigation", { name: "Audit sections" });
+  const measurementLink = navigation.getByRole("link", { name: "Lab measurements" });
+  await measurementLink.focus();
+  await measurementLink.press("Enter");
+  const measurements = page.getByRole("region", { name: "Lab measurements" });
+  await expect(measurements).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(measurements.locator("summary")).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(measurements.getByText(/largest visible image or block of text/)).toBeVisible();
+});
+
+test("a partial report distinguishes missing scores, measured zero and absent field data", async ({ page }) => {
+  await page.route("**/api/audits", (route) => {
+    const value = report(firstUrl, "mobile");
+    value.lab.scores.performance = null;
+    value.lab.scores.accessibility = 0;
+    value.lab.metrics = [];
+    value.field = { status: "no-data", formFactor: "PHONE" };
+    return route.fulfill({ json: value });
+  });
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.getByRole("textbox", { name: "Webpage address" }).fill(firstUrl);
+  await page.getByRole("button", { name: "Run audit" }).click();
+  const lab = page.getByRole("region", { name: "Lighthouse lab results" });
+  await expect(lab.getByText("0 / 100", { exact: true })).toBeVisible();
+  await expect(lab.getByText(/didn’t return a performance score/)).toBeVisible();
+  await expect(page.getByRole("region", { name: "Chrome visitor data" })).toContainText("has no visitor data");
+  await expect(page.getByRole("region", { name: "Lab measurements" })).toContainText("didn’t return individual measurements");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 });
